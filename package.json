@@ -1,0 +1,34 @@
+{
+  "name": "mockroute",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "拦截请求、返回 Mock 数据，并按域名映射转发的 Chrome 扩展",
+  "scripts": {
+    "dev": "node scripts/build.mjs --watch",
+    "build": "node scripts/build.mjs",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "node e2e/smoke.mjs",
+    "test:e2e:cdp": "node e2e/cdp.mjs",
+    "zip": "node scripts/zip.mjs"
+  },
+  "dependencies": {
+    "element-plus": "^2.14.9",
+    "pinia": "^3.0.4",
+    "vue": "^3.5.47",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.65.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7",
+    "vue-tsc": "^3.4.1"
+  }
+}
