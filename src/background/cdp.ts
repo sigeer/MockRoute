@@ -1,4 +1,4 @@
-import { base64ToBytes, base64ToText, bytesToBase64 } from '../shared/base64'
+import { base64ToBytes, bytesToBase64 } from '../shared/base64'
 import { getFileBase64 } from '../shared/files'
 import { createLogEntry, previewBytes } from '../shared/log'
 import { matchHostMapping, matchRequest } from '../shared/matcher'
@@ -20,7 +20,7 @@ import { ensureState } from '../shared/storage'
 import type { ForwardRequest } from '../shared/messages'
 import { forwardRequest } from './forwarder'
 import { pushRequestLog } from './requestLog'
-import { joinBaseRest, resolveForwardUrl } from '../shared/url'
+import { joinBaseRest, resolveForwardTarget } from '../shared/url'
 
 interface PausedRequest {
   requestId: string
@@ -29,6 +29,8 @@ interface PausedRequest {
     method: string
     headers?: Record<string, string>
     postData?: string
+    hasPostData?: boolean
+    postDataEntries?: Array<{ bytes?: string }>
   }
   resourceType?: string
 }
@@ -49,6 +51,42 @@ function lowerHeaders(headers: Record<string, string> | undefined): Record<strin
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(headers || {})) out[key.toLowerCase()] = value
   return out
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
+  }
+  return out
+}
+
+// CDP 的 postData 是普通字符串；二进制/多段请求体应优先使用 postDataEntries 的 base64 原始字节，
+// 否则 multipart 中的文件内容会在字符串转换时损坏。
+function requestBodyBytes(request: PausedRequest['request']): Uint8Array | undefined {
+  const entries = request.postDataEntries
+  if (entries?.length) {
+    const chunks = entries
+      .map((entry) => (entry.bytes ? base64ToBytes(entry.bytes) : new Uint8Array()))
+      .filter((chunk) => chunk.length > 0)
+    if (chunks.length > 0) return concatBytes(chunks)
+  }
+  if (request.postData) return new TextEncoder().encode(request.postData)
+  return undefined
+}
+
+function requestBodyBase64(request: PausedRequest['request']): string | undefined {
+  const bytes = requestBodyBytes(request)
+  return bytes && bytes.length > 0 ? bytesToBase64(bytes) : undefined
+}
+
+function requestBodyText(request: PausedRequest['request']): string | undefined {
+  if (request.postData) return request.postData.slice(0, 1_000_000)
+  const bytes = requestBodyBytes(request)
+  return bytes ? new TextDecoder().decode(bytes.subarray(0, 1_000_000)) : undefined
 }
 
 function hostnameOf(url: string | undefined): string {
@@ -371,7 +409,7 @@ async function handlePaused(tabId: number, params: PausedRequest): Promise<void>
     const rule = matchRequest(request.url, method, profile.rules, mapping)
     const action: RuleAction | null = rule ? rule.action : null
 
-    const bodyText = request.postData ? base64ToText(request.postData) : undefined
+    const bodyText = requestBodyText(request)
     const templateRequest = buildTemplateRequest(request.url, method, headers, bodyText)
     const ctx = makeContext(profile, rule?.id ?? 'host-mapping', templateRequest)
 
@@ -381,7 +419,7 @@ async function handlePaused(tabId: number, params: PausedRequest): Promise<void>
         url: target,
         method,
         headers: request.headers || {},
-        bodyBase64: request.postData,
+        bodyBase64: requestBodyBase64(request),
         timeoutMs: state.settings.forwardTimeoutMs,
         maxBytes: state.settings.maxBodyBytes
       })
@@ -528,17 +566,18 @@ async function handlePaused(tabId: number, params: PausedRequest): Promise<void>
     }
 
     if (action.kind === 'forward') {
-      const targetUrl = resolveForwardUrl(
-        evaluateTemplate(action.target, ctx),
+      const targetUrl = resolveForwardTarget(
+        evaluateTemplate(action.target ?? '', ctx),
+        action.preservePath,
         request.url,
-        action.preservePath
+        mapping
       )
       await applyDelay()
       const forwarded = await forwardRequest({
         url: targetUrl,
         method,
         headers: request.headers || {},
-        bodyBase64: request.postData,
+        bodyBase64: requestBodyBase64(request),
         timeoutMs: state.settings.forwardTimeoutMs,
         maxBytes: state.settings.maxBodyBytes
       })

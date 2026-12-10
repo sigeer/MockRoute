@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { defaultResponse } from '@/shared/defaults'
 import { isValidPattern, matchHostMapping, matchKey } from '@/shared/matcher'
 import { mimeFromFileName } from '@/shared/mime'
-import { saveFileBlob } from '@/shared/files'
+import { listFiles, saveFileBlob, type StoredFile } from '@/shared/files'
 import { useConfigStore } from '../stores/config'
 import type {
   DelayConfig,
@@ -28,6 +28,11 @@ const emit = defineEmits<{
 
 const draft = ref<MockRule | null>(null)
 const bodyTextarea = ref<HTMLTextAreaElement | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const fileOptions = ref<StoredFile[]>([])
+const filesLoading = ref(false)
+const filesLoaded = ref(false)
+let filesPromise: Promise<void> | null = null
 const store = useConfigStore()
 
 interface TargetOption {
@@ -110,11 +115,8 @@ const actionKind = computed<RuleAction['kind']>({
     if (kind === 'mock') {
       draft.value.action = { kind: 'mock', response: defaultResponse() }
     } else if (kind === 'forward') {
-      draft.value.action = {
-        kind: 'forward',
-        target: 'http://localhost:3000',
-        preservePath: true
-      }
+      // 转发不需要配置：与未命中规则时的映射转发一致。
+      draft.value.action = { kind: 'forward' }
     } else if (kind === 'redirect') {
       draft.value.action = {
         kind: 'redirect',
@@ -201,6 +203,84 @@ const delayMode = computed<DelayConfig['mode']>({
   }
 })
 
+const selectedFile = computed<StoredFile | null>(() => {
+  const current = body.value
+  if (!current || current.type !== 'file' || !current.fileId) return null
+  return fileOptions.value.find((file) => file.id === current.fileId) ?? null
+})
+
+const selectedFileMissing = computed<boolean>(() => {
+  const current = body.value
+  if (!filesLoaded.value || !current || current.type !== 'file' || !current.fileId) return false
+  return !selectedFile.value
+})
+
+const selectedFileId = computed<string>({
+  get: () => {
+    const current = body.value
+    return current && current.type === 'file' ? current.fileId : ''
+  },
+  set: (id: string) => {
+    const res = response.value
+    if (!res) return
+    if (!id) {
+      res.body = { type: 'file', fileId: '', fileName: '', mime: 'application/octet-stream' }
+      return
+    }
+    const stored = fileOptions.value.find((file) => file.id === id)
+    if (!stored) return
+    res.body = {
+      type: 'file',
+      fileId: stored.id,
+      fileName: stored.name,
+      mime: stored.mime || mimeFromFileName(stored.name)
+    }
+  }
+})
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+async function fetchFiles(): Promise<void> {
+  try {
+    const files = await listFiles()
+    fileOptions.value = files.sort((a, b) => b.createdAt - a.createdAt)
+    filesLoaded.value = true
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '读取文件列表失败')
+  }
+}
+
+function loadFiles(force = false): Promise<void> {
+  if (!force && filesLoaded.value) return Promise.resolve()
+  if (filesPromise) return filesPromise
+  filesLoading.value = true
+  filesPromise = fetchFiles().finally(() => {
+    filesLoading.value = false
+    filesPromise = null
+  })
+  return filesPromise
+}
+
+function refreshFiles(): void {
+  void loadFiles(true)
+}
+
+function triggerFileUpload(): void {
+  fileInput.value?.click()
+}
+
+watch(
+  [() => props.modelValue, bodyType],
+  ([open, type]) => {
+    if (open && type === 'file') void loadFiles()
+  },
+  { immediate: true }
+)
+
 function isTextBody(): boolean {
   const type = body.value?.type
   return type === 'json' || type === 'text' || type === 'xml' || type === 'html'
@@ -234,19 +314,40 @@ function formatJson(): void {
   }
 }
 
+function useOriginalTarget(): void {
+  if (!draft.value || draft.value.action.kind !== 'forward') return
+  draft.value.action.target = ''
+  draft.value.action.preservePath = false
+}
+
 async function onFileChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file || !response.value) return
   try {
-    const stored = await saveFileBlob(file, file.name)
-    response.value.body = {
-      type: 'file',
-      fileId: stored.id,
-      fileName: stored.name,
-      mime: stored.mime || mimeFromFileName(stored.name)
+    // 上传前先载入已有的文件库，同名同大小同类型时直接复用，避免重复保存。
+    await loadFiles()
+    const expectedMime = file.type || mimeFromFileName(file.name)
+    const existing = fileOptions.value.find(
+      (item) => item.name === file.name && item.size === file.size && item.mime === expectedMime
+    )
+    let stored: StoredFile
+    if (existing) {
+      stored = existing
+      ElMessage.info('已复用之前上传的同名文件')
+    } else {
+      stored = await saveFileBlob(file, file.name)
+      ElMessage.success('文件已保存到本地存储')
     }
-    ElMessage.success('文件已保存到本地存储')
+    if (response.value) {
+      response.value.body = {
+        type: 'file',
+        fileId: stored.id,
+        fileName: stored.name,
+        mime: stored.mime || mimeFromFileName(stored.name)
+      }
+    }
+    if (!existing) await loadFiles(true)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '文件保存失败')
   } finally {
@@ -293,12 +394,8 @@ function save(): void {
     ElMessage.error('匹配模式无效：请检查正则表达式或通配符')
     return
   }
-  if (rule.action.kind === 'forward' && !rule.action.target.trim()) {
-    ElMessage.error('请填写转发目标地址')
-    return
-  }
-  if (rule.action.kind === 'redirect' && !rule.action.location.trim()) {
-    ElMessage.error('请填写跳转地址')
+  if (rule.action.kind === 'redirect') {
+    ElMessage.error('“重定向”动作已移除，请选择其他动作')
     return
   }
   if (rule.action.kind === 'mock') {
@@ -436,7 +533,6 @@ function addHeaderEntry(): void {
         <el-radio-group v-model="actionKind" style="margin-bottom: 12px">
           <el-radio-button value="mock">返回 Mock</el-radio-button>
           <el-radio-button value="forward">转发</el-radio-button>
-          <el-radio-button value="redirect">重定向</el-radio-button>
           <el-radio-button value="block">阻断</el-radio-button>
         </el-radio-group>
 
@@ -490,9 +586,6 @@ function addHeaderEntry(): void {
                   <el-button v-if="bodyType === 'json'" size="small" @click="formatJson">
                     格式化 JSON
                   </el-button>
-                  <span v-if="bodyType === 'file'" class="mr-muted">
-                    文件保存在扩展 IndexedDB 中
-                  </span>
                 </div>
 
                 <template v-if="isTextBody()">
@@ -531,11 +624,43 @@ function addHeaderEntry(): void {
                 </template>
 
                 <template v-else-if="bodyType === 'file'">
-                  <div class="mr-inline">
-                    <input type="file" @change="onFileChange" />
-                    <span v-if="body?.type === 'file'" class="mr-muted">
-                      {{ body.fileName || body.fileId || '未选择文件' }}
-                    </span>
+                  <div class="mr-inline mr-file-toolbar">
+                    <el-select
+                      v-model="selectedFileId"
+                      class="mr-file-select"
+                      popper-class="mr-file-popper"
+                      filterable
+                      clearable
+                      :loading="filesLoading"
+                      placeholder="选择已上传的文件"
+                    >
+                      <el-option
+                        v-for="file in fileOptions"
+                        :key="file.id"
+                        :label="file.name"
+                        :value="file.id"
+                      >
+                        <div class="mr-file-option">
+                          <span class="mr-file-name">{{ file.name }}</span>
+                          <span class="mr-file-meta">
+                            {{ formatFileSize(file.size) }} · {{ file.mime }}
+                          </span>
+                        </div>
+                      </el-option>
+                    </el-select>
+                    <el-button @click="triggerFileUpload">上传新文件</el-button>
+                    <el-button link @click="refreshFiles">刷新</el-button>
+                    <input ref="fileInput" type="file" hidden @change="onFileChange" />
+                  </div>
+                  <div v-if="selectedFile" class="mr-muted" style="margin-top: 8px">
+                    已选择：{{ selectedFile.name }}（{{ formatFileSize(selectedFile.size) }} ·
+                    {{ selectedFile.mime }}）
+                  </div>
+                  <div v-else-if="selectedFileMissing" class="mr-file-missing">
+                    原文件已不存在，请重新选择或上传。
+                  </div>
+                  <div v-else class="mr-muted" style="margin-top: 8px">
+                    文件保存在扩展 IndexedDB 中；可从已上传文件中选择，避免重复上传。
                   </div>
                 </template>
 
@@ -592,32 +717,28 @@ function addHeaderEntry(): void {
         </template>
 
         <div v-else-if="draft.action.kind === 'forward'" class="mr-card">
-          <el-form-item label="目标地址">
-            <el-input v-model="draft.action.target" class="mr-mono" placeholder="http://localhost:3000" />
-          </el-form-item>
-          <el-form-item label="保留原路径与查询参数">
-            <el-switch v-model="draft.action.preservePath" />
-          </el-form-item>
-          <div class="mr-help">
-            开启“保留路径”时，原请求的 path + query 会追加到目标地址；关闭时按目标地址原样请求。
-            转发由扩展后台执行，可绕过页面 CORS。
+          <div class="mr-help" style="margin: 0">
+            转发不需要配置目标：与未命中规则时的映射转发完全一致。命中域名映射时按映射转发到目标域，
+            没有映射时按原始 URL 转发；请求方法、请求头和请求体保持不变。
           </div>
+          <el-alert
+            v-if="(draft.action.target ?? '').trim()"
+            type="info"
+            :closable="false"
+            show-icon
+            style="margin-top: 12px"
+          >
+            <div>该规则使用旧版自定义目标：<span class="mr-mono">{{ draft.action.target }}</span></div>
+            <el-button size="small" style="margin-top: 6px" @click="useOriginalTarget">
+              改为原样转发
+            </el-button>
+          </el-alert>
         </div>
 
         <div v-else-if="draft.action.kind === 'redirect'" class="mr-card">
-          <el-form-item label="跳转地址">
-            <el-input
-              v-model="draft.action.location"
-              class="mr-mono"
-              :placeholder="'http://localhost:3000/{{request.path}}'"
-            />
-          </el-form-item>
-          <el-form-item label="跟随跳转并返回最终响应">
-            <el-switch v-model="draft.action.follow" />
-          </el-form-item>
-          <div class="mr-help">
-            页面模式下由扩展请求跳转地址并返回结果；CDP 模式下未跟随的 3xx 仍会被浏览器按标准行为处理。
-          </div>
+          <el-alert type="warning" :closable="false" show-icon>
+            “重定向”动作已移除。旧规则仍会按原配置执行；保存前请选择“返回 Mock”“转发”或“阻断”。
+          </el-alert>
         </div>
 
         <div v-else-if="draft.action.kind === 'block'" class="mr-card">

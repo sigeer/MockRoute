@@ -1,4 +1,4 @@
-import { normalizeUrl } from './matcher'
+import { normalizeUrl, type MappingMatch } from './matcher'
 
 /** target 作为基础地址，追加相对路径 rest（不保留前导 /） */
 export function joinBaseRest(target: string, rest: string): string {
@@ -23,4 +23,21 @@ export function resolveForwardUrl(
   } catch {
     return target
   }
+}
+
+/**
+ * 转发目标：
+ * - 配置了 target（旧规则）时按原语义使用；
+ * - 未配置时与“未命中规则的映射转发”一致：有域名映射则映射到目标域，无映射则使用原始 URL。
+ */
+export function resolveForwardTarget(
+  target: string | undefined,
+  preservePath: boolean | undefined,
+  originalUrl: string,
+  mapping: MappingMatch | null
+): string {
+  const configured = (target ?? '').trim()
+  if (configured) return resolveForwardUrl(configured, originalUrl, preservePath ?? true)
+  if (mapping) return joinBaseRest(mapping.to, mapping.rest)
+  return originalUrl
 }

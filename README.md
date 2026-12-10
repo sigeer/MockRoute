@@ -58,15 +58,16 @@ Popup 中可：
 | 动作 | 说明 |
 |---|---|
 | `mock` | 返回配置的状态码、响应头、响应体、延迟与故障 |
-| `forward` | 把请求转发到目标地址（可仅替换前缀并保留原 path+query） |
-| `redirect` | 返回或跟随重定向到指定地址 |
+| `forward` | 与未命中规则时的映射转发一致：按域名映射转发到目标域；没有映射时按原始 URL 转发。不需要额外配置 |
 | `block` | 模拟网络错误或超时 |
 
-Mock 响应体支持 JSON / 文本 / XML / HTML / 空 / Base64 / 文件（文件存 IndexedDB）。可配置固定或区间延迟、网络错误、超时，以及自动 CORS 响应头。
+“重定向”动作已移除：历史规则仍按原配置执行，但重新编辑时需改为其他动作。
+
+Mock 响应体支持 JSON / 文本 / XML / HTML / 空 / Base64 / 文件（文件存 IndexedDB）。可配置固定或区间延迟、网络错误、超时，以及自动 CORS 响应头。文件响应会从扩展的文件库中选择已上传文件，也可以上传新文件；同名、同大小、同类型的文件会直接复用，避免重复保存。
 
 ### 3. 动态数据
 
-响应体、转发目标、重定向地址中可使用模板指令，请求时求值：
+响应体、重定向地址（以及旧版规则的自定义转发目标）中可使用模板指令，请求时求值：
 
 ```
 {{uuid}} {{timestamp}} {{timestampMs}} {{now "yyyy-MM-dd HH:mm:ss"}}
@@ -85,9 +86,9 @@ Mock 响应体支持 JSON / 文本 / XML / HTML / 空 / Base64 / 文件（文件
 - `from` 必须是完整 URL 前缀，例如 `https://api.example.com/`
 - `to` 为目标前缀，例如 `http://localhost:3000`
 - 最长前缀优先；剩余的 path + query 会拼接到 `to`
-- 仅在没有任何 Mock 规则命中时生效
+- 没有任何 Mock 规则命中时，请求会按映射自动转发；规则的 `forward` 动作也使用完全相同的映射逻辑，因此不需要再填写目标地址
 
-转发由 Service Worker 以扩展权限发起，绕过页面 CORS；逐跳头与编码头会被清理。
+转发由 Service Worker 以扩展权限发起，绕过页面 CORS。转发保持原始请求的**方法、相对路径、查询参数和请求体字节**不变：FormData、文件上传、二进制 body 都按原样发送，multipart boundary 也会保留。仅重写目标主机和 `Content-Length` 等必须由 HTTP 层重新生成的信息；`Host`、`Connection`、`Accept-Encoding`、`Cookie`、`Referer` 等由浏览器控制的头无法跨域原样发送，Cookie 按目标域的凭据策略处理。响应体超过设置的“单响应体上限”时会被截断。
 
 ### 5. CDP 全量拦截
 

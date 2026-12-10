@@ -1,6 +1,10 @@
 import { arrayBufferToBase64, base64ToBytes } from '../shared/base64'
 import type { ForwardRequest, SerializedResponse } from '../shared/messages'
 
+// 请求体按原始字节转发。以下头不能/不应透传：
+// - host / content-length：必须按目标地址和实际 body 由 fetch 重新生成；
+// - connection / keep-alive / transfer-encoding 等：逐跳头，不属于跨域请求；
+// - accept-encoding / cookie / referer：浏览器禁止脚本设置，由浏览器按目标域决定。
 const SKIP_REQUEST_HEADERS = new Set([
   'host',
   'content-length',

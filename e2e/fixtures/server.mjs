@@ -40,10 +40,64 @@ window.runDelay = async (path) => {
   await response.text();
   return Date.now() - start;
 };
+window.runUpload = async (path) => {
+  const form = new FormData();
+  form.append('note', 'hello-upload');
+  form.append('file', new Blob(['file-content-123'], { type: 'text/plain' }), 'hello.txt');
+  form.append(
+    'binary',
+    new Blob([new Uint8Array([0, 1, 2, 3, 250, 251, 252, 253, 254, 255])], {
+      type: 'application/octet-stream'
+    }),
+    'data.bin'
+  );
+  try {
+    const response = await fetch(path, { method: 'POST', body: form });
+    return { ok: true, status: response.status, text: await response.text() };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+};
+window.runUploadXhr = (path) => new Promise((resolve) => {
+  const form = new FormData();
+  form.append('note', 'hello-xhr');
+  form.append('file', new Blob(['xhr-file-content'], { type: 'text/plain' }), 'xhr.txt');
+  form.append(
+    'binary',
+    new Blob([new Uint8Array([0, 1, 2, 3, 250, 251, 252, 253, 254, 255])], {
+      type: 'application/octet-stream'
+    }),
+    'data.bin'
+  );
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', path);
+  xhr.onload = () => resolve({ ok: true, status: xhr.status, text: xhr.responseText });
+  xhr.onerror = () => resolve({ ok: false, status: xhr.status });
+  xhr.send(form);
+});
 </script>
 </body></html>`
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(html)
+      return
+    }
+
+    if (url.pathname.startsWith('/target/') && req.method === 'POST') {
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        const body = Buffer.concat(chunks)
+        sendJson(200, {
+          target: true,
+          path: url.pathname,
+          query: url.search,
+          method: req.method,
+          contentType: req.headers['content-type'] || '',
+          bytes: body.length,
+          body: body.toString('utf8').slice(0, 4000),
+          bodyBase64: body.toString('base64')
+        })
+      })
       return
     }
 

@@ -1,4 +1,4 @@
-import { base64ToBytes, textToBase64 } from '../shared/base64'
+import { base64ToBytes, bytesToBase64 } from '../shared/base64'
 import { contentTypeForBodyType } from '../shared/mime'
 import { isTextContentType, LOG_BODY_LIMIT, createLogEntry, previewBytes } from '../shared/log'
 import { matchHostMapping, matchRequest } from '../shared/matcher'
@@ -12,7 +12,7 @@ import type {
   RequestLogEntry,
   ResponseBody
 } from '../shared/types'
-import { joinBaseRest, resolveForwardUrl } from '../shared/url'
+import { joinBaseRest, resolveForwardTarget } from '../shared/url'
 
 const INSTALL_FLAG = '__mockupRequestInstalled__'
 
@@ -40,8 +40,15 @@ interface RequestMeta {
   method: string
   headers: Record<string, string>
   bodyText?: string
+  bodyBase64?: string
+  bodySource?: RequestBodySource
   signal?: AbortSignal
 }
+
+// 原始请求体的引用：命中规则后才序列化，未命中时完全不触碰 body。
+type RequestBodySource =
+  | { kind: 'init'; body: BodyInit }
+  | { kind: 'request'; request: Request }
 
 interface BuiltPayload {
   status: number
@@ -67,6 +74,70 @@ function headerValue(headers: Array<[string, string]>, name: string): string {
   const target = name.toLowerCase()
   for (const [key, value] of headers) if (key.toLowerCase() === target) return value
   return ''
+}
+
+const BODY_PREVIEW_LIMIT = 1_000_000
+
+function applyBodyBytes(info: RequestMeta, bytes: Uint8Array): void {
+  if (bytes.byteLength === 0) return
+  info.bodyBase64 = bytesToBase64(bytes)
+  info.bodyText = new TextDecoder().decode(bytes.subarray(0, BODY_PREVIEW_LIMIT))
+}
+
+// 用 Request 做一次“本地序列化”，得到浏览器实际会发送的字节与自动生成的请求头
+// （例如 FormData 的 multipart boundary、Blob 的 MIME、URLSearchParams 的编码类型）。
+async function serializeRequestBody(
+  body: BodyInit | Document | null | undefined,
+  method: string,
+  headers: Headers
+): Promise<{ bodyBase64?: string; bodyText?: string }> {
+  if (body == null || method === 'GET' || method === 'HEAD') return {}
+  if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) return {}
+
+  let payload: BodyInit
+  if (typeof Document !== 'undefined' && body instanceof Document) {
+    payload = new XMLSerializer().serializeToString(body)
+  } else {
+    payload = body as BodyInit
+  }
+
+  try {
+    const probe = new Request('http://localhost/', { method: 'POST', headers, body: payload })
+    const buffer = await probe.clone().arrayBuffer()
+    probe.headers.forEach((value, name) => {
+      if (!headers.has(name)) headers.set(name, value)
+    })
+    if (buffer.byteLength === 0) return {}
+    const bytes = new Uint8Array(buffer)
+    return {
+      bodyBase64: bytesToBase64(bytes),
+      bodyText: new TextDecoder().decode(bytes.subarray(0, BODY_PREVIEW_LIMIT))
+    }
+  } catch {
+    return {}
+  }
+}
+
+async function ensureRequestBody(info: RequestMeta): Promise<void> {
+  const source = info.bodySource
+  if (!source) return
+  info.bodySource = undefined
+
+  try {
+    if (source.kind === 'request') {
+      // Request 的 headers 已经包含浏览器生成的 multipart boundary。
+      const buffer = await source.request.clone().arrayBuffer()
+      applyBodyBytes(info, new Uint8Array(buffer))
+      return
+    }
+    const headers = new Headers(info.headers)
+    const captured = await serializeRequestBody(source.body, info.method, headers)
+    info.headers = headersToRecord(headers)
+    if (captured.bodyBase64) info.bodyBase64 = captured.bodyBase64
+    if (captured.bodyText !== undefined) info.bodyText = captured.bodyText
+  } catch {
+    // 无法读取的请求体按空 body 处理，避免影响规则匹配本身。
+  }
 }
 
 function hasHeader(headers: Array<[string, string]>, name: string): boolean {
@@ -433,13 +504,14 @@ async function forwardPayload(
   methodOverride?: string
 ): Promise<SerializedResponse> {
   try {
+    await ensureRequestBody(info)
     return (await rpc({
       type: 'forward',
       payload: {
         url: targetUrl,
         method: methodOverride ?? info.method,
         headers: info.headers,
-        bodyBase64: info.bodyText ? textToBase64(info.bodyText) : undefined,
+        bodyBase64: info.bodyBase64,
         timeoutMs: snapshot.forwardTimeoutMs,
         maxBytes: snapshot.maxBodyBytes
       }
@@ -518,22 +590,20 @@ async function describeFetch(input: RequestInfo | URL, init?: RequestInit): Prom
     new Headers(init.headers).forEach((value, name) => headers.set(name, value))
   }
 
-  let bodyText: string | undefined
-  try {
-    if (typeof init?.body === 'string') {
-      bodyText = init.body
-    } else if (init?.body instanceof URLSearchParams) {
-      bodyText = init.body.toString()
-    } else if (isRequest && !init?.body && method !== 'GET' && method !== 'HEAD') {
-      const text = await (input as Request).clone().text()
-      if (text.length <= 1_000_000) bodyText = text
+  // 延迟到命中规则后再读取请求体：FormData / Blob 等序列化成本较高，
+  // 未命中的请求应保持零开销地交给原生 fetch。
+  let bodySource: RequestBodySource | undefined
+  if (method !== 'GET' && method !== 'HEAD') {
+    const initHasBody = !!init && 'body' in init && init.body !== undefined
+    if (initHasBody) {
+      if (init!.body !== null) bodySource = { kind: 'init', body: init!.body as BodyInit }
+    } else if (isRequest) {
+      bodySource = { kind: 'request', request: input as Request }
     }
-  } catch {
-    bodyText = undefined
   }
 
   const signal = init?.signal ?? (isRequest ? (input as Request).signal : undefined) ?? undefined
-  return { url, method, headers: headersToRecord(headers), bodyText, signal }
+  return { url, method, headers: headersToRecord(headers), bodySource, signal }
 }
 
 function decideNow(info: RequestMeta): {
@@ -574,12 +644,16 @@ async function executeFetch(
     throw new NetworkError()
   }
 
+  // 转发目标、重定向地址和 Mock 模板都可能引用请求体，命中后再序列化。
+  await ensureRequestBody(info)
+
   if (action.kind === 'forward') {
     const ctx = buildContext(rule.id, info)
-    const target = resolveForwardUrl(
-      evaluateTemplate(action.target, ctx),
+    const target = resolveForwardTarget(
+      evaluateTemplate(action.target ?? '', ctx),
+      action.preservePath,
       info.url,
-      action.preservePath
+      matchHostMapping(info.url, snapshot.hostMappings)
     )
     return responseFromPayload(payloadFromForward(await forwardPayload(target, info)), info.url)
   }
@@ -680,7 +754,7 @@ interface XhrState {
   url: string
   async: boolean
   headers: Record<string, string>
-  bodyText?: string
+  body?: Document | XMLHttpRequestBodyInit | null
   mode: 'pending' | 'native' | 'mock'
   aborted: boolean
   readyState: number
@@ -783,6 +857,13 @@ async function runXhrMock(
 ): Promise<void> {
   if (state.aborted) return
   const started = performance.now()
+
+  // 命中规则后才序列化请求体，支持 FormData 文件上传等二进制/多段 body。
+  const headers = new Headers(state.headers)
+  const captured = await serializeRequestBody(state.body, state.method, headers)
+  if (state.aborted) return
+  state.headers = headersToRecord(headers)
+
   // 只有确定要走 Mock 时才接管原生属性；原生放行的 XHR 不受影响。
   shadowXhr(xhr, state)
   state.mode = 'mock'
@@ -794,7 +875,8 @@ async function runXhrMock(
     url: state.url,
     method: state.method,
     headers: state.headers,
-    bodyText: state.bodyText
+    bodyBase64: captured.bodyBase64,
+    bodyText: captured.bodyText
   }
 
   let payload: BuiltPayload
@@ -813,10 +895,11 @@ async function runXhrMock(
       }
       if (action.kind === 'forward') {
         const ctx = buildContext(rule.id, info)
-        const target = resolveForwardUrl(
-          evaluateTemplate(action.target, ctx),
+        const target = resolveForwardTarget(
+          evaluateTemplate(action.target ?? '', ctx),
+          action.preservePath,
           info.url,
-          action.preservePath
+          matchHostMapping(info.url, snapshot.hostMappings)
         )
         payload = payloadFromForward(await forwardPayload(target, info))
       } else if (action.kind === 'redirect') {
@@ -954,8 +1037,7 @@ function installXhr(): void {
     if (!state) return originalSend.call(xhr, body)
     if (!state.async) return originalSend.call(xhr, body)
 
-    if (typeof body === 'string') state.bodyText = body
-    else if (body instanceof URLSearchParams) state.bodyText = body.toString()
+    state.body = body ?? null
 
     const sendOriginal = () => {
       if (state.aborted || xhrStates.get(xhr) !== state) return

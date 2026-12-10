@@ -116,9 +116,29 @@ try {
                 autoCors: true
               }
             }
+          },
+          {
+            id: 'rule-forward-upload',
+            name: 'forward upload',
+            enabled: true,
+            match: {
+              type: 'exact',
+              target: `${origin}/target`,
+              url: '/rule-upload',
+              methods: ['POST'],
+              caseSensitive: false
+            },
+            action: { kind: 'forward' }
           }
         ],
-        hostMappings: [],
+        hostMappings: [
+          {
+            id: 'mapping-cdp',
+            enabled: true,
+            from: `${origin}/mapped/`,
+            to: `${origin}/target`
+          }
+        ],
         variables: {},
         createdAt: now,
         updatedAt: now
@@ -181,6 +201,21 @@ try {
   assert.equal(image.w, 1)
   assert.equal(image.h, 1)
   console.log('✓ CDP 拦截图片请求')
+
+  const upload = await page.evaluate(() => window.runUpload('/mapped/rule-upload'))
+  assert.equal(upload.ok, true, `CDP 上传转发应成功：${upload.error ?? ''}`)
+  const uploadPayload = JSON.parse(upload.text)
+  assert.equal(uploadPayload.path, '/target/rule-upload')
+  assert.equal(uploadPayload.method, 'POST')
+  assert.match(uploadPayload.contentType, /^multipart\/form-data; boundary=/)
+  assert.ok(uploadPayload.bytes > 0)
+  assert.ok(uploadPayload.body.includes('file-content-123'), 'CDP 转发应保留文件内容')
+  const uploadRaw = Buffer.from(uploadPayload.bodyBase64, 'base64')
+  assert.ok(
+    uploadRaw.includes(Buffer.from([0, 1, 2, 3, 250, 251, 252, 253, 254, 255])),
+    'CDP 转发应逐字节保留二进制文件内容'
+  )
+  console.log('✓ CDP FormData 上传转发')
 
   await wait(300)
   const cdpLogs = await serviceWorker.evaluate(async (id) => {

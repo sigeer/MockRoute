@@ -186,6 +186,19 @@ try {
               caseSensitive: false
             },
             action: { kind: 'block', reason: 'network-error' }
+          },
+          {
+            id: 'rule-forward-upload',
+            name: 'forward upload',
+            enabled: true,
+            match: {
+              type: 'exact',
+              target: `http://127.0.0.1:${port}/target`,
+              url: '/rule-upload',
+              methods: ['POST'],
+              caseSensitive: false
+            },
+            action: { kind: 'forward' }
           }
         ],
         hostMappings: [
@@ -268,6 +281,37 @@ try {
   assert.equal(mappedJson.target, true)
   assert.equal(mappedJson.path, '/target/users/1')
   console.log('✓ host mapping forward')
+
+  function assertUploaded(result, expectedContent) {
+    assert.equal(result.ok, true, `上传请求应成功：${result.error ?? ''}`)
+    const payload = JSON.parse(result.text)
+    assert.equal(payload.target, true)
+    assert.equal(payload.method, 'POST')
+    assert.match(payload.contentType, /^multipart\/form-data; boundary=/, '应保留 multipart boundary')
+    assert.ok(payload.bytes > 0, '服务端应收到请求体')
+    assert.ok(payload.body.includes(expectedContent), '上传文件内容应完整到达服务端')
+    assert.match(payload.body, /filename="/, 'multipart 中应包含文件名')
+    const raw = Buffer.from(payload.bodyBase64, 'base64')
+    assert.ok(
+      raw.includes(Buffer.from([0, 1, 2, 3, 250, 251, 252, 253, 254, 255])),
+      '二进制文件内容应逐字节保留'
+    )
+    return payload
+  }
+
+  const uploadFetch = await page.evaluate(() => window.runUpload('/mapped/upload'))
+  const uploadFetchPayload = assertUploaded(uploadFetch, 'file-content-123')
+  assert.equal(uploadFetchPayload.path, '/target/upload')
+  console.log('✓ fetch FormData forward via mapping')
+
+  const uploadXhr = await page.evaluate(() => window.runUploadXhr('/mapped/upload'))
+  assertUploaded(uploadXhr, 'xhr-file-content')
+  console.log('✓ XHR FormData forward via mapping')
+
+  const uploadRule = await page.evaluate(() => window.runUpload('/mapped/rule-upload'))
+  const uploadRulePayload = assertUploaded(uploadRule, 'file-content-123')
+  assert.equal(uploadRulePayload.path, '/target/rule-upload')
+  console.log('✓ fetch FormData forward via rule (same as mapping)')
 
   await wait(300)
   const logs = await serviceWorker.evaluate(async (pageUrl) => {

@@ -88,6 +88,10 @@ E2E 覆盖：
 - 页面生效场景由 `src/shared/domains.ts` 的 `profileIndexForHost` 决定（bridge 与 CDP 共用）；不要重新引入“按全局 activeProfileId 生效”的逻辑。`activeProfileId` 只表示当前编辑的场景。
 - 规则唯一键为“目标域 + 相对路径 + 请求方法”，统一使用 `src/shared/matcher.ts` 的 `matchKey`。DevTools 新建规则前会按该键查找已有规则；保存时也会拒绝重复键。不要再按规则名称或 ID 判断重复。
 - 新增规则统一使用“目标域 + 相对路径”；匹配引擎仍兼容未设置 `target` 的历史完整 URL 规则。
+- `forward` 动作不要求配置目标：未设置 `target` 时必须与“未命中规则的映射转发”完全一致（有映射按映射转发，无映射按原始 URL 转发），统一由 `resolveForwardTarget` 计算。`target` / `preservePath` 仅为兼容旧规则保留，编辑器中默认不展示。
+- “重定向”动作已从编辑器移除；运行时代码仍保留 `redirect` 分支，以便历史规则继续执行。新规则只能选择 Mock / 转发 / 阻断，编辑旧的重定向规则时保存会被拒绝，直到改选其他动作。
+- 转发必须保持请求体字节不变：页面注入模式在命中规则后通过 `Request` 序列化 init body，支持 FormData / Blob / ArrayBuffer 等二进制与多段请求，并保留自动生成的 `Content-Type`（含 multipart boundary）；CDP 模式优先使用 `postDataEntries` 的 base64 原始字节，`postData` 是普通字符串而不是 base64。不要把请求体退回“仅文本 / 1MB 截断”的实现。
+- 转发只允许重写目标 URL、`Host`、`Content-Length` 等传输层信息；不要额外裁剪业务请求头。
 - 拦截日志经 `interceptor → bridge → background` 汇总，正文预览上限为 16KB；新增处理分支时应调用统一的日志辅助函数。
 - 新增或修改匹配语义时，同时更新 `tests/unit/matcher.spec.ts`、`tests/unit/domains.spec.ts` 和相关 E2E。
 

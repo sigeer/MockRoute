@@ -65,7 +65,7 @@ async function remove(mapping: HostMapping): Promise<void> {
     <h2 class="mr-page-title">域名映射</h2>
     <p class="mr-page-desc">
       当同一场景内没有 Mock 规则命中时，按这里的映射把请求转发到目标地址；仍无映射则原样放行。
-      匹配使用前缀匹配，最长前缀优先。规则也可以选择“目标域 + 相对路径”匹配，此时会使用这里的“目标”列作为目标域。
+      规则的“转发”动作也使用同一映射，不需要额外填写目标。匹配使用前缀匹配，最长前缀优先；规则按“目标域 + 相对路径”匹配时，会使用这里的“目标”列作为目标域。
     </p>
 
     <div class="mr-card">

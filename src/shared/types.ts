@@ -64,9 +64,13 @@ export interface MockAction {
 
 export interface ForwardAction {
   kind: 'forward'
-  /** 目标地址；preservePath=true 时作为基础地址，追加原 path+query */
-  target: string
-  preservePath: boolean
+  /**
+   * 可选的目标地址（兼容旧规则）。留空时与“未命中规则的映射转发”完全一致：
+   * 按域名映射转发到目标域；没有映射时按原始 URL 转发。
+   */
+  target?: string
+  /** 仅在 target 非空时有效：true 时把原 path+query 追加到 target */
+  preservePath?: boolean
 }
 
 export interface RedirectAction {

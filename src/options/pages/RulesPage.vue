@@ -6,7 +6,7 @@ import { buildTemplateRequest } from '@/shared/request'
 import { createRule } from '@/shared/defaults'
 import { matchHostMapping, matchKey, matchRequest } from '@/shared/matcher'
 import { evaluateTemplate } from '@/shared/template'
-import { resolveForwardUrl } from '@/shared/url'
+import { resolveForwardTarget } from '@/shared/url'
 import type { HttpMethod, MockRule } from '@/shared/types'
 import { useConfigStore } from '../stores/config'
 import RuleEditor from '../components/RuleEditor.vue'
@@ -17,6 +17,8 @@ const router = useRouter()
 
 const search = ref('')
 const methodFilter = ref('')
+const page = ref(1)
+const pageSize = ref(20)
 const editorVisible = ref(false)
 const editingRule = ref<MockRule | null>(null)
 
@@ -49,6 +51,24 @@ const MATCH_LABELS: Record<string, string> = {
   regex: '正则'
 }
 
+const pagedRules = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return filteredRules.value.slice(start, start + pageSize.value)
+})
+
+// 筛选条件、场景或每页条数变化时回到第一页；规则数量减少时收敛到最后一页。
+watch([search, methodFilter, pageSize, () => store.state.settings.activeProfileId], () => {
+  page.value = 1
+})
+
+watch(
+  () => filteredRules.value.length,
+  () => {
+    const maxPage = Math.max(1, Math.ceil(filteredRules.value.length / pageSize.value))
+    if (page.value > maxPage) page.value = maxPage
+  }
+)
+
 function methodsText(rule: MockRule): string {
   return rule.match.methods.length ? rule.match.methods.join(' ') : '全部'
 }
@@ -59,7 +79,7 @@ function actionSummary(rule: MockRule): string {
     return `Mock ${action.response.status} · ${action.response.body.type}`
   }
   if (action.kind === 'forward') {
-    return `转发 → ${action.target}`
+    return action.target?.trim() ? `转发 → ${action.target}` : '原样转发'
   }
   if (action.kind === 'redirect') {
     return `重定向 → ${action.location}`
@@ -267,10 +287,11 @@ const testResult = computed(() => {
     else if (res.body.type === 'base64') preview = `(Base64，${res.body.mime})`
     else preview = evaluateTemplate(res.body.content, ctx)
   } else if (action.kind === 'forward') {
-    const target = resolveForwardUrl(
-      evaluateTemplate(action.target, ctx),
+    const target = resolveForwardTarget(
+      evaluateTemplate(action.target ?? '', ctx),
+      action.preservePath,
       url,
-      action.preservePath
+      mapping
     )
     detail = `转发到 ${target}`
     preview = target
@@ -318,10 +339,10 @@ function openTest(): void {
         <el-button type="primary" @click="openCreate">新建规则</el-button>
       </div>
 
-      <el-table :data="filteredRules" row-key="id" style="width: 100%" empty-text="暂无规则，点击“新建规则”开始">
+      <el-table :data="pagedRules" row-key="id" style="width: 100%" empty-text="暂无规则，点击“新建规则”开始">
         <el-table-column label="#" width="52" align="center">
           <template #default="{ $index }">
-            <span class="mr-muted">{{ $index + 1 }}</span>
+            <span class="mr-muted">{{ (page - 1) * pageSize + $index + 1 }}</span>
           </template>
         </el-table-column>
 
@@ -374,6 +395,17 @@ function openTest(): void {
           </template>
         </el-table-column>
       </el-table>
+
+      <div v-if="filteredRules.length > 0" class="mr-pagination">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
+          :total="filteredRules.length"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+        />
+      </div>
     </div>
 
     <RuleEditor
