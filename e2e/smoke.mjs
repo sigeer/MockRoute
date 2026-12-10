@@ -394,6 +394,78 @@ try {
   assert.equal(JSON.parse(restoredMock.text).mocked, true, '恢复匹配后应重新启用拦截')
   console.log('✓ domain changes re-register injection')
 
+  // DevTools 动作列跳转：通过 options 深链接直接打开对应规则编辑器。
+  const extensionId = new URL(serviceWorker.url()).host
+  const optionsPage = await context.newPage()
+  await optionsPage.goto(
+    `chrome-extension://${extensionId}/options/index.html#/rules?editRule=rule-mock&ts=${Date.now()}`
+  )
+  const nameInput = optionsPage.locator('.el-drawer input[placeholder="例如：用户详情"]')
+  await nameInput.waitFor({ state: 'visible', timeout: 10000 })
+  assert.equal(await nameInput.inputValue(), 'mock json', '深链接应打开对应规则')
+  console.log('✓ rule editor deep link')
+
+  // 未命中规则的请求：按 URL/方法新建规则并预填表单。
+  const newRuleUrl = `${origin}/api/new?x=1`
+  await optionsPage.goto(
+    `chrome-extension://${extensionId}/options/index.html#/rules?newUrl=${encodeURIComponent(newRuleUrl)}&newMethod=POST&profile=profile-e2e&ts=${Date.now()}`
+  )
+  await optionsPage.waitForFunction(
+    (expected) =>
+      document.querySelector('.el-drawer input[placeholder="例如：用户详情"]')?.value ===
+      expected,
+    'POST /api/new'
+  )
+  const urlInput = optionsPage.locator(
+    '.el-drawer input[placeholder="/users/*"]'
+  )
+  assert.equal(await urlInput.inputValue(), '/api/new?x=1', '新规则应预填相对路径')
+  console.log('✓ new rule prefilled from request')
+
+  // 命中域名映射的请求：新建规则默认使用“目标域 + 相对路径”并预填相对路径。
+  const mappedRuleUrl = `${origin}/mapped/users/1`
+  const deepLink = (ts) =>
+    `chrome-extension://${extensionId}/options/index.html#/rules?newUrl=${encodeURIComponent(mappedRuleUrl)}&newMethod=GET&profile=profile-e2e&ts=${ts}`
+  await optionsPage.goto(deepLink(Date.now()))
+  await optionsPage.waitForFunction(
+    () =>
+      document.querySelector('.el-drawer input[placeholder="/users/*"]')?.value === '/users/1'
+  )
+  console.log('✓ mapped rule prefilled from request')
+
+  // 保存后再次点击同一条请求，应打开已有规则而不是继续新增。
+  await optionsPage
+    .locator('.el-drawer .mr-drawer-footer button')
+    .filter({ hasText: '保存' })
+    .click()
+  await optionsPage.locator('.el-drawer').waitFor({ state: 'hidden' })
+
+  const mappingTarget = `http://127.0.0.1:${port}/target`
+  const countMatchingRules = () =>
+    optionsPage.evaluate(async (target) => {
+      const state = (await chrome.storage.local.get('mockupState')).mockupState
+      return state.profiles
+        .flatMap((profile) => profile.rules)
+        .filter(
+          (rule) =>
+            rule.match.target === target &&
+            rule.match.url === '/users/1' &&
+            rule.match.methods.includes('GET')
+        ).length
+    }, mappingTarget)
+
+  assert.equal(await countMatchingRules(), 1, '保存后应只有一条规则')
+
+  await optionsPage.goto(deepLink(Date.now()))
+  await optionsPage.waitForFunction(
+    (expected) =>
+      document.querySelector('.el-drawer input[placeholder="例如：用户详情"]')?.value ===
+      expected,
+    'GET /mapped/users/1'
+  )
+  assert.equal(await countMatchingRules(), 1, '重复点击同一请求不应新增规则')
+  console.log('✓ repeated request edits existing rule')
+
   console.log('\nE2E 全部通过')
 } finally {
   await context.close()

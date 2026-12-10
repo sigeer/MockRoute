@@ -11,6 +11,18 @@ export interface MappingMatch {
   rest: string
 }
 
+/**
+ * 规则唯一键：目标域 + 相对路径 + 请求方法。
+ * 用于阻止重复规则，以及在 DevTools 中重复点击同一请求时定位已新建的规则。
+ */
+export function matchKey(match: MatchCondition): string {
+  return [
+    (match.target ?? '').trim(),
+    match.url.trim(),
+    [...match.methods].sort().join(',')
+  ].join('\u0000')
+}
+
 const patternCache = new Map<string, RegExp | null>()
 
 function escapeRegExp(text: string): string {

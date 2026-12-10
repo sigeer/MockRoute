@@ -86,6 +86,8 @@ E2E 覆盖：
 - 页面注入模式下规则快照会下发到页面主世界；涉及敏感信息的规则应使用 CDP 模式。
 - 内容脚本不写在 manifest 的 `content_scripts` 中，而是由 `src/background/contentScripts.ts` 按所有场景生效域名的并集动态注册。修改场景域名后必须保证注册范围同步更新；未匹配任何场景的页面不应注入任何脚本，域名并集为空时应注销全部内容脚本。空域名场景永不匹配任何页面。
 - 页面生效场景由 `src/shared/domains.ts` 的 `profileIndexForHost` 决定（bridge 与 CDP 共用）；不要重新引入“按全局 activeProfileId 生效”的逻辑。`activeProfileId` 只表示当前编辑的场景。
+- 规则唯一键为“目标域 + 相对路径 + 请求方法”，统一使用 `src/shared/matcher.ts` 的 `matchKey`。DevTools 新建规则前会按该键查找已有规则；保存时也会拒绝重复键。不要再按规则名称或 ID 判断重复。
+- 新增规则统一使用“目标域 + 相对路径”；匹配引擎仍兼容未设置 `target` 的历史完整 URL 规则。
 - 拦截日志经 `interceptor → bridge → background` 汇总，正文预览上限为 16KB；新增处理分支时应调用统一的日志辅助函数。
 - 新增或修改匹配语义时，同时更新 `tests/unit/matcher.spec.ts`、`tests/unit/domains.spec.ts` 和相关 E2E。
 

@@ -15,6 +15,7 @@ const ACTION_LABELS: Record<RequestLogAction, string> = {
 let entries: RequestLogEntry[] = []
 let selectedId: string | null = null
 let keyword = ''
+let timeOrder: 'asc' | 'desc' = 'desc'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 
@@ -30,7 +31,11 @@ app.innerHTML = `
       <table class="list">
         <thead>
           <tr>
-            <th class="col-time">时间</th>
+            <th id="sort-time" class="col-time sortable" aria-sort="descending">
+              <button class="sort-btn" type="button" title="点击切换时间排序">
+                时间<span id="sort-arrow" class="sort-arrow">▼</span>
+              </button>
+            </th>
             <th class="col-method">方法</th>
             <th class="col-status">状态</th>
             <th class="col-action">动作</th>
@@ -55,6 +60,9 @@ const countLabel = document.querySelector<HTMLSpanElement>('#count')!
 const rowsBody = document.querySelector<HTMLTableSectionElement>('#rows')!
 const emptyState = document.querySelector<HTMLDivElement>('#empty')!
 const detailPane = document.querySelector<HTMLElement>('#detail')!
+const timeHeader = document.querySelector<HTMLTableCellElement>('#sort-time')!
+const sortButton = document.querySelector<HTMLButtonElement>('#sort-time .sort-btn')!
+const sortArrow = document.querySelector<HTMLSpanElement>('#sort-arrow')!
 
 function actionLabel(action: RequestLogAction): string {
   return ACTION_LABELS[action] ?? action
@@ -106,11 +114,54 @@ function cell(text: string, className?: string): HTMLTableCellElement {
   return td
 }
 
+function actionCell(entry: RequestLogEntry): HTMLTableCellElement {
+  const td = cell(actionLabel(entry.action), 'action action-link')
+  const hasRule = Boolean(entry.ruleId)
+  td.title = hasRule
+    ? '在 MockRoute 中编辑这条请求的规则'
+    : '未命中规则，按域名映射转发；点击可基于这条请求新建规则'
+  td.setAttribute('role', 'button')
+  td.tabIndex = 0
+  const open = (): void => {
+    const message = hasRule
+      ? { type: 'options:open-rule' as const, ruleId: entry.ruleId }
+      : {
+          type: 'options:new-rule' as const,
+          url: entry.url,
+          method: entry.method,
+          tabId
+        }
+    void chrome.runtime.sendMessage(message).catch(() => undefined)
+  }
+  td.addEventListener('click', (event) => {
+    event.stopPropagation()
+    open()
+  })
+  td.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    event.stopPropagation()
+    open()
+  })
+  return td
+}
+
+function updateSortUi(): void {
+  const ascending = timeOrder === 'asc'
+  sortArrow.textContent = ascending ? '▲' : '▼'
+  timeHeader.setAttribute('aria-sort', ascending ? 'ascending' : 'descending')
+}
+
+function sortedEntries(list: RequestLogEntry[]): RequestLogEntry[] {
+  const direction = timeOrder === 'asc' ? 1 : -1
+  return [...list].sort((left, right) => (left.time - right.time) * direction)
+}
+
 function renderList(): void {
   const filtered = entries.filter(matches)
   rowsBody.replaceChildren()
 
-  for (const entry of [...filtered].reverse()) {
+  for (const entry of sortedEntries(filtered)) {
     const tr = document.createElement('tr')
     tr.className = entry.id === selectedId ? 'row selected' : 'row'
     tr.addEventListener('click', () => {
@@ -129,7 +180,7 @@ function renderList(): void {
         td.append(span)
         return td
       })(),
-      cell(actionLabel(entry.action), 'action'),
+      actionCell(entry),
       cell(entry.ruleName || (entry.action === 'mapping-forward' ? '(域名映射)' : '-'), 'rule'),
       cell(entry.url, 'mono url'),
       cell(`${Math.round(entry.durationMs)} ms`, 'mono duration')
@@ -237,6 +288,12 @@ filterInput.addEventListener('input', () => {
   renderList()
 })
 
+sortButton.addEventListener('click', () => {
+  timeOrder = timeOrder === 'desc' ? 'asc' : 'desc'
+  updateSortUi()
+  renderList()
+})
+
 clearButton.addEventListener('click', () => {
   entries = []
   selectedId = null
@@ -278,3 +335,4 @@ void chrome.runtime
   .catch(() => undefined)
 
 render()
+updateSortUi()

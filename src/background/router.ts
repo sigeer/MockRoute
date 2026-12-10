@@ -1,5 +1,7 @@
 import type { BgRequest, BgResponse, ForwardRequest } from '../shared/messages'
 import { deleteFile, getFileBase64 } from '../shared/files'
+import { profileIndexForHost } from '../shared/domains'
+import { ensureState } from '../shared/storage'
 import type { RequestLogEntry } from '../shared/types'
 import { forwardRequest } from './forwarder'
 import { attachedTabIds, isTabAttached, syncCdpMode } from './cdp'
@@ -20,6 +22,60 @@ function isLogEntry(value: unknown): value is RequestLogEntry {
     typeof entry.action === 'string' &&
     typeof entry.status === 'number'
   )
+}
+
+async function openOptionsRoute(hash: string): Promise<void> {
+  const base = chrome.runtime.getURL('options/index.html')
+  const url = `${base}${hash}`
+  const tabs = await chrome.tabs.query({})
+  const existing = tabs.find((tab) => tab.id != null && tab.url?.startsWith(base))
+  if (existing?.id != null) {
+    await chrome.tabs.update(existing.id, { active: true, url })
+    if (existing.windowId != null) {
+      try {
+        await chrome.windows.update(existing.windowId, { focused: true })
+      } catch {
+        // 窗口可能已关闭
+      }
+    }
+    return
+  }
+  await chrome.tabs.create({ url })
+}
+
+async function openRuleEditor(ruleId: string): Promise<void> {
+  await openOptionsRoute(
+    `#/rules?editRule=${encodeURIComponent(ruleId)}&ts=${Date.now()}`
+  )
+}
+
+async function profileIdForTab(tabId: number | undefined): Promise<string | undefined> {
+  if (typeof tabId !== 'number') return undefined
+  try {
+    const tab = await chrome.tabs.get(tabId)
+    if (!tab.url) return undefined
+    const hostname = new URL(tab.url).hostname
+    const state = await ensureState()
+    const index = profileIndexForHost(state.profiles, hostname)
+    return index >= 0 ? state.profiles[index].id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function openNewRuleEditor(
+  url: string,
+  method: string,
+  tabId: number | undefined
+): Promise<void> {
+  const params = new URLSearchParams({
+    newUrl: url,
+    newMethod: method,
+    ts: String(Date.now())
+  })
+  const profileId = await profileIdForTab(tabId)
+  if (profileId) params.set('profile', profileId)
+  await openOptionsRoute(`#/rules?${params.toString()}`)
 }
 
 async function handle(message: BgRequest, sender: chrome.runtime.MessageSender): Promise<BgResponse> {
@@ -64,6 +120,20 @@ async function handle(message: BgRequest, sender: chrome.runtime.MessageSender):
         return { ok: false, error: 'invalid tab id' }
       }
       clearRequestLogs(message.tabId)
+      return { ok: true, data: null }
+    }
+    case 'options:open-rule': {
+      if (typeof message.ruleId !== 'string' || !message.ruleId) {
+        return { ok: false, error: 'invalid rule id' }
+      }
+      await openRuleEditor(message.ruleId)
+      return { ok: true, data: null }
+    }
+    case 'options:new-rule': {
+      if (typeof message.url !== 'string' || !message.url || typeof message.method !== 'string') {
+        return { ok: false, error: 'invalid request' }
+      }
+      await openNewRuleEditor(message.url, message.method, message.tabId)
       return { ok: true, data: null }
     }
     default:

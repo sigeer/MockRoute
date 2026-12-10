@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { defaultResponse } from '@/shared/defaults'
-import { isValidPattern } from '@/shared/matcher'
+import { isValidPattern, matchHostMapping, matchKey } from '@/shared/matcher'
 import { mimeFromFileName } from '@/shared/mime'
 import { saveFileBlob } from '@/shared/files'
 import { useConfigStore } from '../stores/config'
@@ -30,30 +30,26 @@ const draft = ref<MockRule | null>(null)
 const bodyTextarea = ref<HTMLTextAreaElement | null>(null)
 const store = useConfigStore()
 
-const targetOptions = computed(() => {
-  const targets = new Set<string>()
+interface TargetOption {
+  target: string
+  sources: string[]
+}
+
+const targetOptions = computed<TargetOption[]>(() => {
+  const targets = new Map<string, string[]>()
   for (const mapping of store.activeProfile?.hostMappings ?? []) {
     const target = mapping.to.trim()
-    if (mapping.enabled && target) targets.add(target)
+    if (!mapping.enabled || !target) continue
+    const sources = targets.get(target) ?? []
+    const from = mapping.from.trim()
+    if (from && !sources.includes(from)) sources.push(from)
+    targets.set(target, sources)
   }
-  return Array.from(targets)
+  return Array.from(targets, ([target, sources]) => ({ target, sources }))
 })
 
-const mappedMode = computed<boolean>({
-  get: () => draft.value?.match.target !== undefined,
-  set: (value: boolean) => {
-    if (!draft.value) return
-    if (value) {
-      draft.value.match.target = targetOptions.value[0] ?? ''
-      if (/^https?:\/\//i.test(draft.value.match.url)) draft.value.match.url = '/'
-    } else {
-      delete draft.value.match.target
-      if (!/^https?:\/\//i.test(draft.value.match.url)) {
-        draft.value.match.url = 'https://api.example.com/*'
-      }
-    }
-  }
-})
+// 规则统一按“目标域 + 相对路径”匹配。
+const mappedMode = computed(() => true)
 
 const method = computed<string>({
   get: () => draft.value?.match.methods[0] ?? '',
@@ -89,6 +85,17 @@ watch(
   () => {
     if (props.modelValue && props.rule) {
       draft.value = JSON.parse(JSON.stringify(props.rule)) as MockRule
+      // 兼容旧规则：没有 target 的完整 URL 规则尝试按当前场景的域名映射转换。
+      const match = draft.value.match
+      if (match.target === undefined) {
+        match.target = ''
+        const mapping = matchHostMapping(match.url, store.activeProfile?.hostMappings ?? [])
+        if (mapping) {
+          match.target = mapping.to
+          const rest = mapping.rest || '/'
+          match.url = rest.startsWith('/') ? rest : `/${rest}`
+        }
+      }
     }
   },
   { immediate: true, deep: false }
@@ -275,6 +282,13 @@ function save(): void {
     ElMessage.error('目标域模式下的相对路径应以 / 开头')
     return
   }
+  const duplicate = store.activeProfile?.rules.find(
+    (item) => item.id !== rule.id && matchKey(item.match) === matchKey(rule.match)
+  )
+  if (duplicate) {
+    ElMessage.error(`已存在相同目标域、相对路径和请求方法的规则：${duplicate.name}`)
+    return
+  }
   if (!isValidPattern(rule.match)) {
     ElMessage.error('匹配模式无效：请检查正则表达式或通配符')
     return
@@ -331,12 +345,6 @@ function addHeaderEntry(): void {
         </el-row>
 
         <div class="mr-section-title">匹配条件</div>
-        <el-form-item label="匹配对象">
-          <el-radio-group v-model="mappedMode">
-            <el-radio-button :value="false">请求 URL</el-radio-button>
-            <el-radio-button :value="true">目标域 + 相对路径</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
         <el-row :gutter="12">
           <el-col :span="7">
             <el-form-item label="匹配方式">
@@ -356,14 +364,26 @@ function addHeaderEntry(): void {
                 allow-create
                 default-first-option
                 placeholder="选择或输入映射目标"
+                popper-class="mr-target-popper"
                 style="width: 100%"
               >
                 <el-option
                   v-for="item in targetOptions"
-                  :key="item"
-                  :label="item"
-                  :value="item"
-                />
+                  :key="item.target"
+                  :label="item.target"
+                  :value="item.target"
+                >
+                  <div class="mr-target-option">
+                    <span class="mr-target-name">{{ item.target }}</span>
+                    <span
+                      v-for="source in item.sources"
+                      :key="source"
+                      class="mr-target-source"
+                    >
+                      {{ source }}
+                    </span>
+                  </div>
+                </el-option>
               </el-select>
             </el-form-item>
           </el-col>

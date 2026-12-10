@@ -152,8 +152,52 @@ body {
   font-weight: 600;
 }
 
+.action-link {
+  color: var(--mr-accent);
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.action-link:hover,
+.action-link:focus-visible {
+  text-decoration-style: solid;
+  outline: none;
+}
+
 .col-time {
   width: 96px;
+}
+
+.col-time.sortable {
+  padding: 0;
+}
+
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sort-btn:hover {
+  color: var(--mr-accent);
+}
+
+.sort-btn:focus-visible {
+  outline: 1px solid var(--mr-accent);
+  outline-offset: -1px;
+}
+
+.sort-arrow {
+  font-size: 9px;
+  opacity: 0.75;
 }
 
 .col-method {

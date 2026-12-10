@@ -54,6 +54,8 @@ export type BgRequest =
   | { type: 'log'; entry: RequestLogEntry }
   | { type: 'devtools:init'; tabId: number }
   | { type: 'devtools:clear'; tabId: number }
+  | { type: 'options:open-rule'; ruleId: string }
+  | { type: 'options:new-rule'; url: string; method: string; tabId?: number }
 
 export type BgResponse =
   | {

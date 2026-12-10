@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchHostMapping, matchRequest, normalizeUrl } from '@/shared/matcher'
+import { matchHostMapping, matchKey, matchRequest, normalizeUrl } from '@/shared/matcher'
 import type { MockRule } from '@/shared/types'
 
 function rule(overrides: Partial<MockRule> & {
@@ -205,5 +205,30 @@ describe('matchHostMapping', () => {
         { enabled: false, from: 'https://api.example.com/', to: 'http://a' }
       ])
     ).toBeNull()
+  })
+})
+
+describe('matchKey', () => {
+  const base = {
+    type: 'exact' as const,
+    url: '/users/1',
+    target: 'http://localhost:3000',
+    methods: ['GET' as const]
+  }
+
+  it('uses target, relative path and method as identity', () => {
+    expect(matchKey(base)).toBe(matchKey({ ...base }))
+    expect(matchKey(base)).not.toBe(matchKey({ ...base, target: 'http://localhost:3001' }))
+    expect(matchKey(base)).not.toBe(matchKey({ ...base, url: '/users/2' }))
+    expect(matchKey(base)).not.toBe(matchKey({ ...base, methods: ['POST'] }))
+  })
+
+  it('treats method order as irrelevant and trims surrounding spaces', () => {
+    expect(matchKey({ ...base, methods: ['GET', 'POST'] })).toBe(
+      matchKey({ ...base, methods: ['POST', 'GET'] })
+    )
+    expect(matchKey({ ...base, target: '  http://localhost:3000  ', url: ' /users/1 ' })).toBe(
+      matchKey(base)
+    )
   })
 })

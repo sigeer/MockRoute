@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { buildTemplateRequest } from '@/shared/request'
 import { createRule } from '@/shared/defaults'
-import { matchHostMapping, matchRequest } from '@/shared/matcher'
+import { matchHostMapping, matchKey, matchRequest } from '@/shared/matcher'
 import { evaluateTemplate } from '@/shared/template'
 import { resolveForwardUrl } from '@/shared/url'
-import type { MockRule } from '@/shared/types'
+import type { HttpMethod, MockRule } from '@/shared/types'
 import { useConfigStore } from '../stores/config'
 import RuleEditor from '../components/RuleEditor.vue'
 
 const store = useConfigStore()
+const route = useRoute()
+const router = useRouter()
 
 const search = ref('')
 const methodFilter = ref('')
@@ -65,7 +68,14 @@ function actionSummary(rule: MockRule): string {
 }
 
 function openCreate(): void {
-  editingRule.value = createRule()
+  const rule = createRule()
+  // 新建时默认使用“目标域 + 相对路径”，并优先选中当前场景已有的映射目标。
+  const target = store.activeProfile?.hostMappings.find(
+    (mapping) => mapping.enabled && mapping.to.trim()
+  )?.to.trim()
+  rule.match.target = target ?? ''
+  rule.match.url = '/'
+  editingRule.value = rule
   editorVisible.value = true
 }
 
@@ -73,6 +83,124 @@ function openEdit(rule: MockRule): void {
   editingRule.value = JSON.parse(JSON.stringify(rule)) as MockRule
   editorVisible.value = true
 }
+
+// DevTools 面板通过 options:open-rule / options:new-rule 跳转：
+// #/rules?editRule=<id>&ts=<时间戳> 或 #/rules?newUrl=<url>&newMethod=<方法>&profile=<id>&ts=<时间戳>。
+// ts 保证连续点击同一条记录时也会触发路由变化并重新打开编辑器。
+const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']
+
+function queryText(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function suggestRuleName(method: string, url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${method} ${parsed.pathname || '/'}`
+  } catch {
+    return `${method} ${url}`
+  }
+}
+
+function relativePath(value: string): string {
+  const text = value.trim()
+  if (!text) return '/'
+  return text.startsWith('/') ? text : `/${text}`
+}
+
+function pathFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.pathname || '/'}${parsed.search}`
+  } catch {
+    return relativePath(url)
+  }
+}
+
+async function openRuleById(ruleId: string): Promise<void> {
+  const profile = store.state.profiles.find((item) =>
+    item.rules.some((rule) => rule.id === ruleId)
+  )
+  if (!profile) {
+    ElMessage.warning('未找到对应的规则，可能已被删除')
+    await router.replace({ path: '/rules' })
+    return
+  }
+  if (store.state.settings.activeProfileId !== profile.id) {
+    await store.setActiveProfile(profile.id)
+  }
+  const rule = store.activeProfile?.rules.find((item) => item.id === ruleId)
+  if (rule) openEdit(rule)
+  else ElMessage.warning('未找到对应的规则，可能已被删除')
+  await router.replace({ path: '/rules' })
+}
+
+async function openNewRuleFromRequest(
+  url: string,
+  method: string,
+  profileId: string
+): Promise<void> {
+  const desired = profileId
+    ? store.state.profiles.find((item) => item.id === profileId)
+    : store.activeProfile
+  if (desired && store.state.settings.activeProfileId !== desired.id) {
+    await store.setActiveProfile(desired.id)
+  }
+  const profile = store.activeProfile
+  if (!profile) {
+    ElMessage.warning('未找到可用于新建规则的场景')
+    await router.replace({ path: '/rules' })
+    return
+  }
+
+  const upper = method.toUpperCase()
+  const mapping = matchHostMapping(url, profile.hostMappings)
+  const rule = createRule()
+  rule.name = suggestRuleName(upper, url)
+  rule.match.type = 'exact'
+  rule.match.target = mapping?.to ?? ''
+  rule.match.url = mapping ? relativePath(mapping.rest) : pathFromUrl(url)
+  rule.match.methods = HTTP_METHODS.includes(upper as HttpMethod) ? [upper as HttpMethod] : []
+
+  // 目标域 + 相对路径 + 请求方法相同则视为同一条规则，直接编辑已有规则。
+  const existing = profile.rules.find(
+    (item) => item.id !== rule.id && matchKey(item.match) === matchKey(rule.match)
+  )
+  if (existing) openEdit(existing)
+  else {
+    editingRule.value = rule
+    editorVisible.value = true
+  }
+  await router.replace({ path: '/rules' })
+}
+
+watch(
+  [
+    () => store.loaded,
+    () => route.query.editRule,
+    () => route.query.newUrl,
+    () => route.query.newMethod,
+    () => route.query.profile,
+    () => route.query.ts
+  ],
+  ([loaded, editRule, newUrl, newMethod, profileId]) => {
+    if (!loaded) return
+    const ruleId = queryText(editRule)
+    if (ruleId) {
+      void openRuleById(ruleId)
+      return
+    }
+    const url = queryText(newUrl)
+    if (url) {
+      void openNewRuleFromRequest(
+        url,
+        queryText(newMethod) || 'GET',
+        queryText(profileId)
+      )
+    }
+  },
+  { immediate: true }
+)
 
 async function handleSave(rule: MockRule): Promise<void> {
   const exists = rules.value.some((item) => item.id === rule.id)

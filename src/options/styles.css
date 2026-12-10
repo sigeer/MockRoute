@@ -178,6 +178,34 @@ body {
   font-size: 12px;
 }
 
+.mr-target-popper .el-select-dropdown__item {
+  height: auto;
+  min-height: 34px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.mr-target-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mr-target-name {
+  font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+  font-size: 12.5px;
+}
+
+.mr-target-source {
+  font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary, #909399);
+  word-break: break-all;
+}
+
 .mr-code {
   width: 100%;
   border: 1px solid var(--mr-border);
