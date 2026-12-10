@@ -5,6 +5,7 @@ import { defaultResponse } from '@/shared/defaults'
 import { isValidPattern, matchHostMapping, matchKey } from '@/shared/matcher'
 import { mimeFromFileName } from '@/shared/mime'
 import { listFiles, saveFileBlob, type StoredFile } from '@/shared/files'
+import { formatJsonTemplate, validateTemplateExpressions } from '@/shared/template'
 import { useConfigStore } from '../stores/config'
 import type {
   DelayConfig,
@@ -27,7 +28,6 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref<MockRule | null>(null)
-const bodyTextarea = ref<HTMLTextAreaElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const fileOptions = ref<StoredFile[]>([])
 const filesLoading = ref(false)
@@ -74,16 +74,6 @@ const BODY_TYPES = [
   { label: '二进制 Base64', value: 'base64' },
   { label: '文件', value: 'file' }
 ] as const
-
-const SNIPPETS = [
-  '{{uuid}}',
-  '{{timestampMs}}',
-  '{{now "yyyy-MM-dd HH:mm:ss"}}',
-  '{{randomInt 1 100}}',
-  '{{randomString 8}}',
-  '{{request.query.page}}',
-  '{{request.json "data.id"}}'
-]
 
 watch(
   () => [props.modelValue, props.rule] as const,
@@ -294,24 +284,19 @@ function removeHeader(index: number): void {
   response.value?.headers.splice(index, 1)
 }
 
-function insertSnippet(snippet: string): void {
-  const textarea = bodyTextarea.value
-  if (!textarea) {
-    textContent.value += snippet
+function formatJson(): void {
+  const formatted = formatJsonTemplate(textContent.value)
+  if (formatted === null) {
+    ElMessage.error('JSON 格式不正确（{{ }} 中的表达式会被保留）')
     return
   }
-  const start = textarea.selectionStart ?? textContent.value.length
-  const end = textarea.selectionEnd ?? start
-  textContent.value = textContent.value.slice(0, start) + snippet + textContent.value.slice(end)
+  textContent.value = formatted
+  ElMessage.success('已格式化')
 }
 
-function formatJson(): void {
-  try {
-    textContent.value = JSON.stringify(JSON.parse(textContent.value), null, 2)
-    ElMessage.success('已格式化')
-  } catch {
-    ElMessage.error('JSON 格式不正确')
-  }
+function openFunctionsPage(): void {
+  // 新标签页打开，避免关闭当前规则编辑器丢失未保存内容。
+  window.open(chrome.runtime.getURL('options/index.html#/functions'), '_blank')
 }
 
 function useOriginalTarget(): void {
@@ -357,6 +342,29 @@ async function onFileChange(event: Event): Promise<void> {
 
 function close(): void {
   emit('update:modelValue', false)
+}
+
+function validateTemplates(rule: MockRule): string | null {
+  const action = rule.action
+  if (action.kind === 'mock') {
+    const body = action.response.body
+    if (body.type === 'json' || body.type === 'text' || body.type === 'xml' || body.type === 'html') {
+      const error = validateTemplateExpressions(body.content)
+      if (error) return `响应体中的占位符无效：${error}`
+    }
+    for (const header of action.response.headers) {
+      if (!header.enabled || !header.value) continue
+      const error = validateTemplateExpressions(header.value)
+      if (error) return `响应头“${header.name}”中的占位符无效：${error}`
+    }
+  } else if (action.kind === 'forward') {
+    const error = validateTemplateExpressions(action.target ?? '')
+    if (error) return `转发目标中的占位符无效：${error}`
+  } else if (action.kind === 'redirect') {
+    const error = validateTemplateExpressions(action.location)
+    if (error) return `重定向地址中的占位符无效：${error}`
+  }
+  return null
 }
 
 function save(): void {
@@ -409,6 +417,11 @@ function save(): void {
       return
     }
   }
+  const templateError = validateTemplates(rule)
+  if (templateError) {
+    ElMessage.error(templateError)
+    return
+  }
   emit('save', JSON.parse(JSON.stringify(rule)) as MockRule)
   emit('update:modelValue', false)
 }
@@ -453,7 +466,7 @@ function addHeaderEntry(): void {
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col v-if="mappedMode" :span="7">
+          <el-col v-if="mappedMode" :span="17">
             <el-form-item label="目标域（域名映射的目标列）">
               <el-select
                 v-model="draft.match.target"
@@ -484,16 +497,15 @@ function addHeaderEntry(): void {
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="mappedMode ? 10 : 17">
-            <el-form-item :label="mappedMode ? '相对路径模式（含 query）' : 'URL 模式（完整 URL，含 query）'">
-              <el-input
-                v-model="draft.match.url"
-                class="mr-mono"
-                :placeholder="mappedMode ? '/users/*' : 'https://api.example.com/users/*'"
-              />
-            </el-form-item>
-          </el-col>
         </el-row>
+
+        <el-form-item :label="mappedMode ? '相对路径模式（含 query）' : 'URL 模式（完整 URL，含 query）'">
+          <el-input
+            v-model="draft.match.url"
+            class="mr-mono"
+            :placeholder="mappedMode ? '/users/*' : 'https://api.example.com/users/*'"
+          />
+        </el-form-item>
 
         <el-row :gutter="12">
           <el-col :span="17">
@@ -565,7 +577,7 @@ function addHeaderEntry(): void {
                 >
                   <el-checkbox v-model="header.enabled" />
                   <el-input v-model="header.name" placeholder="Header 名称" class="mr-mono" />
-                  <el-input v-model="header.value" placeholder="值，支持模板变量" class="mr-mono" />
+                  <el-input v-model="header.value" placeholder="值，支持 {{ }} 占位符" class="mr-mono" />
                   <el-button text type="danger" @click="removeHeader(index)">删除</el-button>
                 </div>
                 <el-button size="small" @click="addHeaderEntry">添加响应头</el-button>
@@ -586,29 +598,27 @@ function addHeaderEntry(): void {
                   <el-button v-if="bodyType === 'json'" size="small" @click="formatJson">
                     格式化 JSON
                   </el-button>
+                  <el-button size="small" link type="primary" @click="openFunctionsPage">
+                    编辑自定义函数
+                  </el-button>
                 </div>
 
                 <template v-if="isTextBody()">
-                  <div class="mr-snippet-bar">
-                    <el-button
-                      v-for="snippet in SNIPPETS"
-                      :key="snippet"
-                      size="small"
-                      @click="insertSnippet(snippet)"
-                    >
-                      {{ snippet }}
-                    </el-button>
-                  </div>
                   <textarea
-                    ref="bodyTextarea"
                     v-model="textContent"
                     class="mr-code"
                     rows="14"
                     spellcheck="false"
-                    :placeholder="'响应内容，可使用 {{uuid}}、{{randomInt 1 100}}、{{request.query.page}} 等模板'"
+                    placeholder="{ &quot;data&quot;: {{Math.randomInt(1, 100)}} }"
                   />
                   <div class="mr-muted" style="margin-top: 6px">
-                    模板在请求时求值：uuid、timestamp、timestampMs、now、randomInt、randomFloat、randomString、randomBool、pick、counter、request.*、var。
+                    响应体中的 <code>&#123;&#123; &#125;&#125;</code> 只能写函数调用或全局变量，例如
+                    <code>&#123;&#123;randomInt(1, 100)&#125;&#125;</code>、
+                    <code>&#123;&#123;randomUser()&#125;&#125;</code>、
+                    <code>&#123;&#123;request.query.page&#125;&#125;</code>。
+                    JSON 中的字符串值可写在引号内，例如
+                    <code>"&#123;&#123;randomString(8)&#125;&#125;"</code>。
+                    需要运算、对象或数组时，请在“自定义函数”中封装后调用。
                   </div>
                 </template>
 

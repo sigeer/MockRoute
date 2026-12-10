@@ -155,7 +155,9 @@ export function matchRequest(
   rules: MockRule[],
   mapping?: MappingMatch | null
 ): MockRule | null {
-  for (const rule of rules) {
+  // 规则存储按插入顺序追加；查询时倒序，后插入的规则优先生效。
+  for (let index = rules.length - 1; index >= 0; index -= 1) {
+    const rule = rules[index]
     if (!rule.enabled) continue
     if (matchesCondition(rule.match, url, method, mapping)) return rule
   }

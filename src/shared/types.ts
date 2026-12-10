@@ -105,6 +105,20 @@ export interface HostMapping {
   to: string
 }
 
+/**
+ * 场景内可复用的自定义函数。
+ * body 是受限制的 JS 表达式 / 少量语句（const、return、if），由扩展内置解释器执行，
+ * 不使用 eval/new Function，因此在 MV3 Service Worker、设置页和页面主世界都能运行。
+ */
+export interface CustomFunction {
+  id: string
+  name: string
+  params: string[]
+  body: string
+  description?: string
+  enabled: boolean
+}
+
 export interface Profile {
   id: string
   name: string
@@ -118,7 +132,8 @@ export interface Profile {
   domains: string[]
   rules: MockRule[]
   hostMappings: HostMapping[]
-  variables: Record<string, string>
+  /** 自定义函数：可在响应体/响应头的 {{ }} 表达式中调用 */
+  functions: CustomFunction[]
   createdAt: number
   updatedAt: number
 }

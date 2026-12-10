@@ -130,6 +130,33 @@ try {
             }
           },
           {
+            id: 'rule-dynamic',
+            name: 'dynamic json',
+            enabled: true,
+            match: {
+              type: 'wildcard',
+              url: `${origin}/api/dynamic*`,
+              methods: ['GET'],
+              caseSensitive: false
+            },
+            action: {
+              kind: 'mock',
+              response: {
+                status: 200,
+                statusText: 'OK',
+                headers: [],
+                body: {
+                  type: 'json',
+                  content:
+                    '{"code": {{randomInt(1, 5)}}, "user": {{randomUser()}}, "name": "{{randomString(4)}}", "page": {{request.query.page}}}'
+                },
+                delay: { mode: 'none' },
+                failure: 'none',
+                autoCors: true
+              }
+            }
+          },
+          {
             id: 'rule-delay',
             name: 'delay',
             enabled: true,
@@ -209,7 +236,16 @@ try {
             to: `http://127.0.0.1:${port}/target`
           }
         ],
-        variables: {},
+        functions: [
+          {
+            id: 'fn-random-user',
+            name: 'randomUser',
+            params: [],
+            body: 'const id = randomInt(1, 1000); return { id, name: "user-" + id }',
+            description: '',
+            enabled: true
+          }
+        ],
         createdAt: now,
         updatedAt: now
       }
@@ -251,6 +287,16 @@ try {
   assert.equal(xhrResult.ok, true)
   assert.equal(xhrResult.text, 'from-xhr')
   console.log('✓ xhr mock')
+
+  const dynamicResult = await page.evaluate(() => window.runFetch('/api/dynamic?page=2'))
+  assert.equal(dynamicResult.ok, true)
+  const dynamic = JSON.parse(dynamicResult.text)
+  assert.ok(Number.isInteger(dynamic.code) && dynamic.code >= 1 && dynamic.code <= 5)
+  assert.ok(dynamic.user && dynamic.user.id >= 1 && dynamic.user.id <= 1000)
+  assert.equal(dynamic.user.name, `user-${dynamic.user.id}`)
+  assert.match(dynamic.name, /^[A-Za-z0-9]{4}$/)
+  assert.equal(dynamic.page, 2)
+  console.log('✓ custom functions and dynamic JSON')
 
   const delay = await page.evaluate(() => window.runDelay('/api/delay'))
   assert.ok(delay >= 300, `expected delay >= 300ms, got ${delay}`)

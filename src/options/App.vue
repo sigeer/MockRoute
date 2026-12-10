@@ -22,6 +22,7 @@ onMounted(async () => {
         <RouterLink to="/profiles">场景</RouterLink>
         <RouterLink to="/hosts">域名映射</RouterLink>
         <RouterLink to="/rules">规则</RouterLink>
+        <RouterLink to="/functions">自定义函数</RouterLink>
         <RouterLink to="/settings">设置</RouterLink>
       </nav>
 

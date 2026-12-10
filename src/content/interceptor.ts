@@ -4,7 +4,7 @@ import { isTextContentType, LOG_BODY_LIMIT, createLogEntry, previewBytes } from 
 import { matchHostMapping, matchRequest } from '../shared/matcher'
 import type { FilePayload, PortToPage, RuleSnapshot, SerializedResponse } from '../shared/messages'
 import { buildTemplateRequest } from '../shared/request'
-import { evaluateTemplate, type TemplateContext } from '../shared/template'
+import { evaluateBodyContent, evaluateTemplate, type TemplateContext } from '../shared/template'
 import type {
   MockResponse,
   MockRule,
@@ -20,7 +20,7 @@ const DISABLED_SNAPSHOT: RuleSnapshot = {
   enabled: false,
   rules: [],
   hostMappings: [],
-  variables: {},
+  functions: [],
   cdpActive: false,
   forwardTimeoutMs: 30000,
   maxBodyBytes: 5 * 1024 * 1024
@@ -198,7 +198,7 @@ function computeDelay(response: MockResponse): number {
 function buildContext(ruleId: string, info: RequestMeta): TemplateContext {
   return {
     request: buildTemplateRequest(info.url, info.method, info.headers, info.bodyText),
-    variables: snapshot.variables,
+    functions: snapshot.functions,
     ruleId,
     counters
   }
@@ -437,7 +437,7 @@ async function bodyFromResponse(
     return { bytes: base64ToBytes(body.content), contentType: body.mime }
   }
 
-  const text = evaluateTemplate(body.content, ctx)
+  const text = evaluateBodyContent(body.type, body.content, ctx)
   return { bytes: new TextEncoder().encode(text), contentType: contentTypeForBodyType(body.type) }
 }
 

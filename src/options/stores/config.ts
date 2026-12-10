@@ -9,7 +9,14 @@ import {
 } from '@/shared/defaults'
 import { ensureState, saveState } from '@/shared/storage'
 import { normalizeDomainPatterns } from '@/shared/domains'
-import type { HostMapping, MockRule, PersistedState, Profile, Settings } from '@/shared/types'
+import type {
+  CustomFunction,
+  HostMapping,
+  MockRule,
+  PersistedState,
+  Profile,
+  Settings
+} from '@/shared/types'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -112,6 +119,7 @@ export const useConfigStore = defineStore('config', () => {
     copy.updatedAt = Date.now()
     copy.rules = copy.rules.map((rule) => ({ ...rule, id: newId('rule-') }))
     copy.hostMappings = copy.hostMappings.map((mapping) => ({ ...mapping, id: newId('host-') }))
+    copy.functions = (copy.functions ?? []).map((fn) => ({ ...fn, id: newId('fn-') }))
     state.value.profiles.push(copy)
     await persist()
   }
@@ -136,10 +144,29 @@ export const useConfigStore = defineStore('config', () => {
     await persist()
   }
 
-  async function setVariables(profileId: string, variables: Record<string, string>): Promise<void> {
-    const profile = state.value.profiles.find((p) => p.id === profileId)
+  async function addFunction(fn: CustomFunction): Promise<void> {
+    const profile = activeProfile.value
     if (!profile) return
-    profile.variables = { ...variables }
+    if (!profile.functions) profile.functions = []
+    profile.functions.push(fn)
+    touch(profile)
+    await persist()
+  }
+
+  async function updateFunction(fn: CustomFunction): Promise<void> {
+    const profile = activeProfile.value
+    if (!profile) return
+    const index = (profile.functions ?? []).findIndex((item) => item.id === fn.id)
+    if (index < 0) return
+    profile.functions[index] = fn
+    touch(profile)
+    await persist()
+  }
+
+  async function deleteFunction(id: string): Promise<void> {
+    const profile = activeProfile.value
+    if (!profile) return
+    profile.functions = (profile.functions ?? []).filter((fn) => fn.id !== id)
     touch(profile)
     await persist()
   }
@@ -155,6 +182,7 @@ export const useConfigStore = defineStore('config', () => {
   async function addRule(rule: MockRule): Promise<void> {
     const profile = activeProfile.value
     if (!profile) return
+    // 存储按插入顺序追加；查询（列表展示与匹配）时统一倒序。
     profile.rules.push(rule)
     touch(profile)
     await persist()
@@ -265,6 +293,7 @@ export const useConfigStore = defineStore('config', () => {
           ...mapping,
           id: newId('host-')
         }))
+        profile.functions = (profile.functions ?? []).map((fn) => ({ ...fn, id: newId('fn-') }))
         state.value.profiles.push(profile)
       }
     }
@@ -290,8 +319,10 @@ export const useConfigStore = defineStore('config', () => {
     duplicateProfile,
     deleteProfile,
     updateProfileMeta,
-    setVariables,
     setProfileDomains,
+    addFunction,
+    updateFunction,
+    deleteFunction,
     addRule,
     updateRule,
     deleteRule,

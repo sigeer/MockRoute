@@ -354,13 +354,6 @@ body {
   color: var(--el-text-color-regular, #606266);
 }
 
-.mr-snippet-bar {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-
 .mr-empty {
   padding: 40px 0;
 }

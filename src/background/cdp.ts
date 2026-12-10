@@ -14,7 +14,7 @@ import type {
   RuleAction
 } from '../shared/types'
 import { contentTypeForBodyType } from '../shared/mime'
-import { evaluateTemplate, type TemplateContext } from '../shared/template'
+import { evaluateBodyContent, evaluateTemplate, type TemplateContext } from '../shared/template'
 import { buildTemplateRequest } from '../shared/request'
 import { ensureState } from '../shared/storage'
 import type { ForwardRequest } from '../shared/messages'
@@ -699,7 +699,7 @@ function makeContext(
 ): TemplateContext {
   return {
     request: templateRequest,
-    variables: profile.variables || {},
+    functions: profile.functions || [],
     ruleId,
     counters: cdpCounters
   }
@@ -733,7 +733,7 @@ async function buildMockBody(
     bytes = base64ToBytes(body.content)
     contentType = body.mime
   } else if (body.type !== 'empty') {
-    const text = evaluateTemplate(body.content, ctx)
+    const text = evaluateBodyContent(body.type, body.content, ctx)
     bytes = new TextEncoder().encode(text)
     contentType = contentTypeForBodyType(body.type)
   }

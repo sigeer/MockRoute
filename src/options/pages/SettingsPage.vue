@@ -137,7 +137,7 @@ async function onImportFile(event: Event): Promise<void> {
 async function resetAll(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '将删除全部场景、规则、变量与本地文件，且不可恢复。确定继续吗？',
+      '将删除全部场景、规则与本地文件，且不可恢复。确定继续吗？',
       '重置扩展数据',
       { type: 'warning', confirmButtonText: '全部删除', cancelButtonText: '取消' }
     )

@@ -1,4 +1,5 @@
 import type {
+  CustomFunction,
   HostMapping,
   MockResponse,
   MockRule,
@@ -11,6 +12,7 @@ import { normalizeDomainPatterns } from './domains'
 export const STORAGE_KEY = 'mockupState'
 export const SCHEMA_VERSION = 1
 export const PROFILE_ID_PREFIX = 'profile-'
+export const FUNCTION_ID_PREFIX = 'fn-'
 
 export function newId(prefix: string): string {
   const uuid =
@@ -58,7 +60,7 @@ export function createProfile(name = '默认场景'): Profile {
     domains: [],
     rules: [],
     hostMappings: [],
-    variables: {},
+    functions: [],
     createdAt: now,
     updatedAt: now
   }
@@ -88,6 +90,34 @@ export function createHostMapping(): HostMapping {
     enabled: true,
     from: 'https://api.example.com/',
     to: 'http://localhost:3000'
+  }
+}
+
+export function createCustomFunction(): CustomFunction {
+  return {
+    id: newId(FUNCTION_ID_PREFIX),
+    name: '',
+    params: [],
+    body: '',
+    description: '',
+    enabled: true
+  }
+}
+
+function normalizeCustomFunction(raw: unknown): CustomFunction | null {
+  if (!raw || typeof raw !== 'object') return null
+  const input = raw as Partial<CustomFunction>
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (!name) return null
+  return {
+    id: typeof input.id === 'string' && input.id ? input.id : newId(FUNCTION_ID_PREFIX),
+    name,
+    params: Array.isArray(input.params)
+      ? input.params.filter((param): param is string => typeof param === 'string')
+      : [],
+    body: typeof input.body === 'string' ? input.body : '',
+    description: typeof input.description === 'string' ? input.description : '',
+    enabled: input.enabled !== false
   }
 }
 
@@ -126,7 +156,11 @@ export function normalizeState(input: unknown): PersistedState {
       ? profile.rules.filter((r) => !!r && typeof r === 'object' && typeof r.id === 'string')
       : []
     profile.hostMappings = Array.isArray(profile.hostMappings) ? profile.hostMappings : []
-    profile.variables = profile.variables && typeof profile.variables === 'object' ? profile.variables : {}
+    profile.functions = (Array.isArray(profile.functions) ? profile.functions : [])
+      .map(normalizeCustomFunction)
+      .filter((fn): fn is CustomFunction => fn !== null)
+    // 旧版本场景变量已移除，忽略并清理遗留字段。
+    delete (profile as unknown as Record<string, unknown>).variables
     profile.createdAt = profile.createdAt || Date.now()
     profile.updatedAt = profile.updatedAt || Date.now()
     profile.name = profile.name || '未命名场景'

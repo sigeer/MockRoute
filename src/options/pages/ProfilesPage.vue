@@ -7,11 +7,6 @@ import { useConfigStore } from '../stores/config'
 import { buildEnvelope, downloadEnvelope } from '../utils/exportImport'
 
 const store = useConfigStore()
-const VAR_SYNTAX = '{{var "名称"}}'
-
-const variablesVisible = ref(false)
-const variablesProfile = ref<Profile | null>(null)
-const variableRows = ref<Array<{ key: string; value: string }>>([])
 
 const domainsVisible = ref(false)
 const domainsProfile = ref<Profile | null>(null)
@@ -72,36 +67,6 @@ async function removeProfile(profile: Profile): Promise<void> {
   }
 }
 
-function openVariables(profile: Profile): void {
-  variablesProfile.value = profile
-  variableRows.value = Object.entries(profile.variables || {}).map(([key, value]) => ({
-    key,
-    value
-  }))
-  if (variableRows.value.length === 0) variableRows.value.push({ key: '', value: '' })
-  variablesVisible.value = true
-}
-
-function addVariable(): void {
-  variableRows.value.push({ key: '', value: '' })
-}
-
-function removeVariable(index: number): void {
-  variableRows.value.splice(index, 1)
-}
-
-async function saveVariables(): Promise<void> {
-  if (!variablesProfile.value) return
-  const variables: Record<string, string> = {}
-  for (const row of variableRows.value) {
-    const key = row.key.trim()
-    if (key) variables[key] = row.value
-  }
-  await store.setVariables(variablesProfile.value.id, variables)
-  variablesVisible.value = false
-  ElMessage.success('变量已保存')
-}
-
 async function exportProfile(profile: Profile): Promise<void> {
   try {
     const envelope = await buildEnvelope([profile], { includeFiles: true })
@@ -132,7 +97,7 @@ async function saveDomains(): Promise<void> {
   <div>
     <h2 class="mr-page-title">场景</h2>
     <p class="mr-page-desc">
-      每个场景包含独立的规则、域名映射、变量与生效域名。拦截时按当前页面域名自动选择场景：
+      每个场景包含独立的规则、域名映射、自定义函数与生效域名。拦截时按当前页面域名自动选择场景：
       只有匹配到场景的页面才会注入并拦截；未配置生效域名的场景不会在任何页面生效。
       当前场景仅用于规则页编辑。
     </p>
@@ -155,7 +120,7 @@ async function saveDomains(): Promise<void> {
         </div>
         <div class="mr-muted" style="margin-top: 4px">
           {{ profile.rules.length }} 条规则 · {{ profile.hostMappings.length }} 条域名映射 ·
-          {{ Object.keys(profile.variables || {}).length }} 个变量
+          {{ (profile.functions || []).length }} 个函数
         </div>
         <div class="mr-muted" style="margin-top: 2px">
           生效域名：{{ profile.domains?.length ? profile.domains.join('、') : '未配置（不生效）' }}
@@ -178,26 +143,9 @@ async function saveDomains(): Promise<void> {
       <el-button size="small" @click="openDomains(profile)">生效域名</el-button>
       <el-button size="small" @click="renameProfile(profile)">重命名</el-button>
       <el-button size="small" @click="duplicateProfile(profile)">复制</el-button>
-      <el-button size="small" @click="openVariables(profile)">变量</el-button>
       <el-button size="small" @click="exportProfile(profile)">导出</el-button>
       <el-button size="small" type="danger" plain @click="removeProfile(profile)">删除</el-button>
     </div>
-
-    <el-dialog v-model="variablesVisible" title="场景变量" width="560px">
-      <p class="mr-muted" style="margin-top: 0">
-        变量可在响应体或响应头中通过 <code>{{ VAR_SYNTAX }}</code> 引用。
-      </p>
-      <div v-for="(row, index) in variableRows" :key="index" class="mr-kv-row">
-        <el-input v-model="row.key" placeholder="变量名" class="mr-mono" />
-        <el-input v-model="row.value" placeholder="值" class="mr-mono" />
-        <el-button text type="danger" @click="removeVariable(index)">删除</el-button>
-      </div>
-      <el-button size="small" @click="addVariable">添加变量</el-button>
-      <template #footer>
-        <el-button @click="variablesVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveVariables">保存</el-button>
-      </template>
-    </el-dialog>
 
     <el-dialog v-model="domainsVisible" title="生效域名" width="560px">
       <p class="mr-muted" style="margin-top: 0">

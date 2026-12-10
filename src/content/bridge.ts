@@ -23,7 +23,7 @@ async function buildSnapshot(): Promise<RuleSnapshot> {
     enabled: false,
     rules: [],
     hostMappings: [],
-    variables: {},
+    functions: [],
     cdpActive,
     forwardTimeoutMs: 30000,
     maxBodyBytes: 5 * 1024 * 1024
@@ -40,7 +40,7 @@ async function buildSnapshot(): Promise<RuleSnapshot> {
     enabled: true,
     rules: profile.rules,
     hostMappings: profile.hostMappings,
-    variables: profile.variables,
+    functions: profile.functions ?? [],
     cdpActive,
     forwardTimeoutMs: state.settings.forwardTimeoutMs,
     maxBodyBytes: state.settings.maxBodyBytes

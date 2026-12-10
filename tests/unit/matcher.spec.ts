@@ -85,11 +85,23 @@ describe('matchRequest', () => {
     expect(matchRequest('https://api.example.com/users', 'POST', rules)).not.toBeNull()
   })
 
-  it('uses first matching rule in order', () => {
-    const first = rule({ id: 'first', type: 'prefix', url: 'https://api.example.com/' })
-    const second = rule({ id: 'second', type: 'exact', url: 'https://api.example.com/users' })
-    const result = matchRequest('https://api.example.com/users', 'GET', [first, second])
-    expect(result?.id).toBe('first')
+  it('uses the most recently inserted matching rule (reverse query order)', () => {
+    const older = rule({ id: 'older', type: 'prefix', url: 'https://api.example.com/' })
+    const newer = rule({ id: 'newer', type: 'exact', url: 'https://api.example.com/users' })
+    const result = matchRequest('https://api.example.com/users', 'GET', [older, newer])
+    expect(result?.id).toBe('newer')
+  })
+
+  it('falls back to earlier rules when newer matches are disabled', () => {
+    const older = rule({ id: 'older', type: 'prefix', url: 'https://api.example.com/' })
+    const newer = rule({
+      id: 'newer',
+      enabled: false,
+      type: 'exact',
+      url: 'https://api.example.com/users'
+    })
+    const result = matchRequest('https://api.example.com/users', 'GET', [older, newer])
+    expect(result?.id).toBe('older')
   })
 
   it('skips disabled rules', () => {

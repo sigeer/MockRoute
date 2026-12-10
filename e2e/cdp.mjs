@@ -129,6 +129,33 @@ try {
               caseSensitive: false
             },
             action: { kind: 'forward' }
+          },
+          {
+            id: 'rule-dynamic',
+            name: 'dynamic json',
+            enabled: true,
+            match: {
+              type: 'wildcard',
+              url: `${origin}/api/dynamic*`,
+              methods: ['GET'],
+              caseSensitive: false
+            },
+            action: {
+              kind: 'mock',
+              response: {
+                status: 200,
+                statusText: 'OK',
+                headers: [],
+                body: {
+                  type: 'json',
+                  content:
+                    '{"code": {{randomInt(1, 5)}}, "user": {{randomUser()}}}'
+                },
+                delay: { mode: 'none' },
+                failure: 'none',
+                autoCors: true
+              }
+            }
           }
         ],
         hostMappings: [
@@ -139,7 +166,16 @@ try {
             to: `${origin}/target`
           }
         ],
-        variables: {},
+        functions: [
+          {
+            id: 'fn-random-user',
+            name: 'randomUser',
+            params: [],
+            body: 'const id = randomInt(1, 1000); return { id, name: "user-" + id }',
+            description: '',
+            enabled: true
+          }
+        ],
         createdAt: now,
         updatedAt: now
       }
@@ -201,6 +237,14 @@ try {
   assert.equal(image.w, 1)
   assert.equal(image.h, 1)
   console.log('✓ CDP 拦截图片请求')
+
+  const dynamic = await page.evaluate(() => window.runFetch('/api/dynamic'))
+  assert.equal(dynamic.ok, true)
+  const dynamicJson = JSON.parse(dynamic.text)
+  assert.ok(Number.isInteger(dynamicJson.code) && dynamicJson.code >= 1 && dynamicJson.code <= 5)
+  assert.ok(dynamicJson.user && dynamicJson.user.id >= 1 && dynamicJson.user.id <= 1000)
+  assert.equal(dynamicJson.user.name, `user-${dynamicJson.user.id}`)
+  console.log('✓ CDP 自定义函数与动态 JSON')
 
   const upload = await page.evaluate(() => window.runUpload('/mapped/rule-upload'))
   assert.equal(upload.ok, true, `CDP 上传转发应成功：${upload.error ?? ''}`)

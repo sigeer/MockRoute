@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { buildTemplateRequest } from '@/shared/request'
 import { createRule } from '@/shared/defaults'
 import { matchHostMapping, matchKey, matchRequest } from '@/shared/matcher'
-import { evaluateTemplate } from '@/shared/template'
+import { evaluateBodyContent, evaluateTemplate } from '@/shared/template'
 import { resolveForwardTarget } from '@/shared/url'
 import type { HttpMethod, MockRule } from '@/shared/types'
 import { useConfigStore } from '../stores/config'
@@ -27,11 +27,13 @@ const testUrl = ref('https://api.example.com/users/1?page=1')
 const testMethod = ref('GET')
 
 const rules = computed(() => store.activeProfile?.rules ?? [])
+// 存储按插入顺序追加；列表倒序展示，与匹配查询顺序保持一致。
+const orderedRules = computed(() => [...rules.value].reverse())
 
 const filteredRules = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   const method = methodFilter.value
-  return rules.value.filter((rule) => {
+  return orderedRules.value.filter((rule) => {
     if (method && rule.match.methods.length > 0 && !(rule.match.methods as string[]).includes(method)) {
       return false
     }
@@ -262,11 +264,15 @@ const testResult = computed(() => {
   if (!rule) return { matched: false as const, mapping }
 
   const profile = store.activeProfile
+  const errors: string[] = []
   const ctx = {
     request: buildTemplateRequest(url, testMethod.value, {}),
-    variables: profile?.variables ?? {},
+    functions: profile?.functions ?? [],
     ruleId: rule.id,
-    counters: new Map<string, number>()
+    counters: new Map<string, number>(),
+    onExpressionError: (source: string, error: Error) => {
+      errors.push(`${source}：${error.message}`)
+    }
   }
 
   const action = rule.action
@@ -285,7 +291,7 @@ const testResult = computed(() => {
     if (res.body.type === 'empty') preview = '(空响应)'
     else if (res.body.type === 'file') preview = `(文件：${res.body.fileName || res.body.fileId})`
     else if (res.body.type === 'base64') preview = `(Base64，${res.body.mime})`
-    else preview = evaluateTemplate(res.body.content, ctx)
+    else preview = evaluateBodyContent(res.body.type, res.body.content, ctx)
   } else if (action.kind === 'forward') {
     const target = resolveForwardTarget(
       evaluateTemplate(action.target ?? '', ctx),
@@ -303,7 +309,14 @@ const testResult = computed(() => {
     preview = '(请求失败)'
   }
 
-  return { matched: true as const, rule, mapping, detail, preview: preview.slice(0, 4000) }
+  return {
+    matched: true as const,
+    rule,
+    mapping,
+    detail,
+    preview: preview.slice(0, 4000),
+    errors
+  }
 })
 
 function openTest(): void {
@@ -440,6 +453,17 @@ function openTest(): void {
             <div class="mr-mono" style="margin-bottom: 8px">{{ testResult.detail }}</div>
             <div class="mr-section-title">响应预览（模板已按当前请求求值）</div>
             <pre class="mr-code" style="white-space: pre-wrap; margin: 0">{{ testResult.preview }}</pre>
+            <el-alert
+              v-if="testResult.errors.length"
+              type="warning"
+              :closable="false"
+              show-icon
+              style="margin-top: 12px"
+            >
+              <div v-for="(error, index) in testResult.errors" :key="index" class="mr-mono">
+                {{ error }}
+              </div>
+            </el-alert>
           </div>
         </template>
         <el-alert v-else type="info" :closable="false" show-icon>

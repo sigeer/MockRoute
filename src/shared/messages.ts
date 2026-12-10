@@ -1,4 +1,5 @@
 import type {
+  CustomFunction,
   HostMapping,
   MockRule,
   RequestLogEntry,
@@ -11,7 +12,7 @@ export interface RuleSnapshot {
   enabled: boolean
   rules: MockRule[]
   hostMappings: HostMapping[]
-  variables: Record<string, string>
+  functions: CustomFunction[]
   cdpActive: boolean
   forwardTimeoutMs: number
   maxBodyBytes: number

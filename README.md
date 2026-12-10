@@ -25,7 +25,7 @@ pnpm build
 
 ### 1. 场景与生效域名
 
-场景包含规则、域名映射、变量和**生效域名**。插件按当前页面的主机名自动选择场景，不需要手动切换：
+场景包含规则、域名映射、自定义函数和**生效域名**。插件按当前页面的主机名自动选择场景，不需要手动切换：
 
 - 场景的生效域名支持 `example.com`（仅该主机）、`*.example.com`（主域及子域）、`*`（所有主机）；也可直接粘贴 URL，只取主机名
 - **端口不参与匹配**：填写 `localhost` 即可匹配 `http://localhost:3000`、`http://localhost:9555` 等所有端口
@@ -45,7 +45,7 @@ Popup 中可：
 
 ### 2. 规则
 
-规则按列表顺序匹配，首个“已启用且命中”的规则生效。
+规则按列表顺序匹配，首个“已启用且命中”的规则生效。列表按后插入的规则在前展示，匹配顺序与列表一致，越靠上优先级越高。
 
 - 匹配方式：精确 `exact`、前缀 `prefix`、通配符 `wildcard`（`*`）、正则 `regex`
 - 匹配对象：统一按 **目标域 + 相对路径** 匹配。先按域名映射把请求解析为“目标域 + 剩余相对路径”，规则的 `target` 必须与映射的“目标”列一致，再用相对路径（含 query）匹配
@@ -67,19 +67,40 @@ Popup 中可：
 
 Mock 响应体支持 JSON / 文本 / XML / HTML / 空 / Base64 / 文件（文件存 IndexedDB）。可配置固定或区间延迟、网络错误、超时，以及自动 CORS 响应头。文件响应会从扩展的文件库中选择已上传文件，也可以上传新文件；同名、同大小、同类型的文件会直接复用，避免重复保存。
 
-### 3. 动态数据
+### 3. 动态数据与自定义函数
 
-响应体、重定向地址（以及旧版规则的自定义转发目标）中可使用模板指令，请求时求值：
+响应体、响应头、重定向地址（以及旧版规则的自定义转发目标）中可使用 `{{ }}` 占位符。占位符里**只能写函数调用或全局变量**，不能写运算、对象字面量或语句：
 
 ```
-{{uuid}} {{timestamp}} {{timestampMs}} {{now "yyyy-MM-dd HH:mm:ss"}}
-{{randomInt 1 100}} {{randomFloat 0 1 2}} {{randomString 8}} {{randomBool}}
-{{pick "a" "b"}} {{counter}}
-{{request.method}} {{request.url}} {{request.path}} {{request.query.page}}
-{{request.header "Authorization"}} {{request.json "data.id"}} {{var "token"}}
+{{uuid()}} {{randomInt(1, 100)}} {{randomString(8)}}
+{{randomUser()}} {{request.query.page}}
 ```
 
-`{{var "名称"}}` 读取当前场景的变量。模板不执行任意脚本。
+- 内置函数：`uuid()`、`timestamp()`、`timestampMs()`、`now("yyyy-MM-dd HH:mm:ss")`、`randomInt(min, max)`、`randomFloat(min, max, precision)`、`randomString(8)`、`randomBool()`、`pick("a", "b")`、`counter()`、`header("Authorization")`、`query("page")`
+- 全局对象：`request.method`、`request.url`、`request.path`、`request.query.*`、`request.headers.*`、`request.json.*`、`request.body`
+- 函数参数可以是字面量、全局变量或另一个函数调用，例如 `{{randomUser(request.query.id)}}`
+
+JSON 响应体按 JSON 值插入：
+
+```json
+{
+  "code": {{randomInt(0, 10)}},
+  "name": "{{randomString(8)}}",
+  "user": {{randomUser()}}
+}
+```
+
+值位置的对象/数组会直接序列化为 JSON；字符串写在引号内会自动转义。需要运算、循环或多条语句时，请封装成自定义函数。
+
+在“自定义函数”页为当前场景添加函数。函数体可以使用表达式，或 `const` / `let` / `var`、`return`、`if/else` 和语句块，例如：
+
+```js
+const id = randomInt(1, 1000);
+const name = pick("张三", "李四", "王五");
+return { id, name, token: uuid(), createdAt: now("yyyy-MM-dd HH:mm:ss") };
+```
+
+函数由扩展内置解释器执行，不使用 `eval` / `new Function`，因此不受 MV3 CSP 限制。不支持循环、赋值、类、`new`、`async` 和正则字面量。函数保存在场景中，随场景一起导入/导出。
 
 ### 4. 域名映射（转发）
 
@@ -130,9 +151,9 @@ Mock 响应体支持 JSON / 文本 / XML / HTML / 空 / Base64 / 文件（文件
 
 ## 数据与隐私
 
-- `chrome.storage.local`：场景（含生效域名）、规则、设置
+- `chrome.storage.local`：场景（含生效域名、自定义函数）、规则、设置
 - `chrome.storage.session`：DevTools 面板的请求记录
 - IndexedDB `mockup-request`：文件响应
-- 页面注入模式下，规则快照会下发到页面主世界，页面脚本可以读取 Mock 内容。**不要在页面模式的规则中保存生产密钥。**
+- 页面注入模式下，规则快照（含自定义函数）会下发到页面主世界，页面脚本可以读取 Mock 内容。**不要在页面模式的规则或函数中保存生产密钥。**
 - CDP 模式下匹配在 Service Worker 内完成，规则正文不下发页面。
 - 只匹配场景生效域名的页面：CDP 模式只附加到匹配场景的标签页，页面注入模式只向这些域名注入脚本。
