@@ -43,6 +43,22 @@ CHROME_PATH="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" pnpm 
 
 CDP E2E 会把 `dist` 复制到临时目录，并把 `debugger` 提升为必需权限，避免原生权限弹窗；正式构建仍保持可选权限。
 
+## 发布
+
+发布由 `.github/workflows/release.yml` 自动完成：推送 `v*` tag 时触发，执行类型检查、单元测试、构建和打包，并把 `mockroute-<version>.zip` 附加到 GitHub Release。
+
+1. 同步修改 `package.json` 与 `src/public/manifest.json` 的 `version`（两者必须一致）
+2. 提交后打 tag 并推送：
+
+   ```bash
+   git tag v0.1.1
+   git push origin v0.1.1
+   ```
+
+3. 需要重跑时：GitHub Actions → Release → Run workflow，输入**已存在**的 tag
+
+工作流不运行 E2E（依赖带界面的 Chromium），正式发版前建议本地执行 `pnpm test:e2e` 和 `pnpm test:e2e:cdp`。`pnpm zip` 在 Windows 使用 PowerShell，在 Linux/macOS 使用系统 `zip` 命令。
+
 ## 目录结构
 
 ```

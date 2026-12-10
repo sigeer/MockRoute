@@ -19,6 +19,8 @@ pnpm build
 
 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启“开发者模式”，选择“加载已解压的扩展程序”，指向本项目的 `dist` 目录。
 
+也可以从 GitHub Releases 下载 `mockroute-<version>.zip`，解压后加载解压出的目录。
+
 ## 使用
 
 ### 1. 场景与生效域名

@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已存在的版本 tag，例如 v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          PKG_VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          MANIFEST_VERSION=$(node -p "JSON.parse(require('fs').readFileSync('src/public/manifest.json','utf8')).version")
+          if [ "$PKG_VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "package.json ($PKG_VERSION) 与 manifest.json ($MANIFEST_VERSION) 版本不一致" >&2
+            exit 1
+          fi
+          if [ "v$PKG_VERSION" != "$RELEASE_TAG" ]; then
+            echo "tag ($RELEASE_TAG) 与版本号 v$PKG_VERSION 不一致" >&2
+            exit 1
+          fi
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Package extension
+        run: pnpm zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: MockRoute ${{ inputs.tag || github.ref_name }}
+          files: mockroute-*.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
