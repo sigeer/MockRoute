@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MockRoute",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "拦截请求、返回 Mock 数据，并按域名映射转发到本地或其他环境。",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "scripting", "tabs", "activeTab", "unlimitedStorage"],
