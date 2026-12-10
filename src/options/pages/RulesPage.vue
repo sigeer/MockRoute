@@ -166,7 +166,7 @@ function openTest(): void {
   <div>
     <h2 class="mr-page-title">规则</h2>
     <p class="mr-page-desc">
-      当前场景：{{ store.activeProfile?.name || '无' }}。规则从上到下匹配，首个命中生效；没有命中时按域名映射转发，否则原样放行。
+      当前编辑场景：{{ store.activeProfile?.name || '无' }}。场景只在匹配其生效域名的页面生效；未配置域名时不会生效。规则从上到下匹配，首个命中生效；没有命中时按域名映射转发，否则原样放行。
     </p>
 
     <div class="mr-card">

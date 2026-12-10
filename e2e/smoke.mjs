@@ -57,6 +57,13 @@ try {
       return result.mockupState
     })
 
+  const seedState = async (value) => {
+    await serviceWorker.evaluate(async (next) => {
+      await chrome.storage.local.set({ mockupState: next })
+    }, value)
+    await wait(600)
+  }
+
   // 等待后台完成首次状态初始化，避免随后写入的种子被默认状态覆盖
   const initDeadline = Date.now() + 10000
   while (!(await readState())) {
@@ -71,6 +78,7 @@ try {
       {
         id: 'profile-e2e',
         name: 'E2E',
+        domains: ['localhost'],
         rules: [
           {
             id: 'rule-mock',
@@ -248,6 +256,12 @@ try {
   assert.equal(JSON.parse(realResult.text).real, true)
   console.log('✓ passthrough')
 
+  const realXhr = await page.evaluate(() => window.runXhr('/api/real'))
+  assert.equal(realXhr.ok, true, '未命中的 XHR 应正常完成')
+  assert.equal(realXhr.status, 200)
+  assert.equal(JSON.parse(realXhr.text).real, true)
+  console.log('✓ XHR passthrough')
+
   const mapped = await page.evaluate(() => window.runFetch('/mapped/users/1?x=1'))
   assert.equal(mapped.ok, true)
   const mappedJson = JSON.parse(mapped.text)
@@ -285,7 +299,100 @@ try {
   const paused = await page.evaluate(() => window.runFetch('/api/mock'))
   assert.equal(paused.ok, true)
   assert.equal(JSON.parse(paused.text).real, true)
+  const pausedXhr = await page.evaluate(() => window.runXhr('/api/mock'))
+  assert.equal(pausedXhr.ok, true, '暂停后 XHR 应恢复原生行为')
+  assert.equal(pausedXhr.status, 200)
+  assert.equal(JSON.parse(pausedXhr.text).real, true)
+  const stillInstalled = await page.evaluate(
+    () => Boolean(window.__mockupRequestInstalled__)
+  )
+  assert.equal(stillInstalled, false, '暂停后应恢复原生 fetch / XHR')
   console.log('✓ pause bypasses mock')
+
+  // 场景按页面域名自动匹配：localhost 页面应使用配置了 localhost 的场景。
+  const scoped = JSON.parse(JSON.stringify(state))
+  scoped.profiles[0].domains = ['example.com']
+  const localProfile = JSON.parse(JSON.stringify(state.profiles[0]))
+  localProfile.id = 'profile-e2e-local'
+  localProfile.name = 'E2E local'
+  localProfile.domains = ['localhost']
+  localProfile.rules = [
+    {
+      id: 'rule-local',
+      name: 'local only',
+      enabled: true,
+      match: { type: 'exact', url: `${origin}/api/local`, methods: ['GET'], caseSensitive: false },
+      action: {
+        kind: 'mock',
+        response: {
+          status: 200,
+          statusText: 'OK',
+          headers: [],
+          body: { type: 'json', content: '{"local":true}' },
+          delay: { mode: 'none' },
+          failure: 'none',
+          autoCors: true
+        }
+      }
+    }
+  ]
+  scoped.profiles.push(localProfile)
+  await seedState(scoped)
+
+  const scopedPage = await context.newPage()
+  await scopedPage.goto(`${origin}/`, { waitUntil: 'load' })
+  await wait(400)
+  const localResult = await scopedPage.evaluate(() => window.runFetch('/api/local'))
+  assert.equal(localResult.ok, true)
+  assert.deepEqual(JSON.parse(localResult.text), { local: true })
+  const otherProfileResult = await scopedPage.evaluate(() => window.runFetch('/api/mock'))
+  assert.equal(JSON.parse(otherProfileResult.text).real, true, '不匹配页面域名的场景不应生效')
+  console.log('✓ domain-based profile match')
+
+  // 所有场景都限定域名且当前页面不匹配时，完全不注入、不拦截。
+  const unmatched = JSON.parse(JSON.stringify(scoped))
+  unmatched.profiles[0].domains = ['example.com']
+  unmatched.profiles[1].domains = ['example.org']
+  await seedState(unmatched)
+
+  const unmatchedPage = await context.newPage()
+  await unmatchedPage.goto(`${origin}/`, { waitUntil: 'load' })
+  await wait(400)
+  const injected = await unmatchedPage.evaluate(() => Boolean(window.__mockupRequestInstalled__))
+  assert.equal(injected, false, '域名不匹配时不应注入拦截脚本')
+  const passthrough = await unmatchedPage.evaluate(() => window.runFetch('/api/local'))
+  assert.equal(JSON.parse(passthrough.text).real, true, '域名不匹配时应原样放行')
+  console.log('✓ unmatched domain disables extension')
+
+  // 空域名的场景不会在任何页面生效：应注销全部内容脚本。
+  const noDomains = JSON.parse(JSON.stringify(unmatched))
+  noDomains.profiles[0].domains = []
+  noDomains.profiles[1].domains = []
+  await seedState(noDomains)
+
+  const disabledPage = await context.newPage()
+  await disabledPage.goto(`${origin}/`, { waitUntil: 'load' })
+  await wait(400)
+  const disabledInjected = await disabledPage.evaluate(() =>
+    Boolean(window.__mockupRequestInstalled__)
+  )
+  assert.equal(disabledInjected, false, '空域名场景不应注入拦截脚本')
+  const disabledPass = await disabledPage.evaluate(() => window.runFetch('/api/mock'))
+  assert.equal(JSON.parse(disabledPass.text).real, true, '空域名场景不应拦截请求')
+  console.log('✓ empty domains disable interception')
+
+  // 修改生效域名后，新页面应按新的匹配关系注入。
+  const restored = JSON.parse(JSON.stringify(unmatched))
+  restored.profiles[0].domains = ['localhost']
+  restored.profiles[1].domains = ['example.com']
+  await seedState(restored)
+
+  const restoredPage = await context.newPage()
+  await restoredPage.goto(`${origin}/`, { waitUntil: 'load' })
+  await wait(400)
+  const restoredMock = await restoredPage.evaluate(() => window.runFetch('/api/mock'))
+  assert.equal(JSON.parse(restoredMock.text).mocked, true, '恢复匹配后应重新启用拦截')
+  console.log('✓ domain changes re-register injection')
 
   console.log('\nE2E 全部通过')
 } finally {

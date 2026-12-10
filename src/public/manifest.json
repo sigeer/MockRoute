@@ -25,23 +25,6 @@
     "open_in_tab": true
   },
   "devtools_page": "devtools/index.html",
-  "content_scripts": [
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["bridge.js"],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_origin_as_fallback": true
-    },
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["interceptor.js"],
-      "run_at": "document_start",
-      "all_frames": true,
-      "world": "MAIN",
-      "match_origin_as_fallback": true
-    }
-  ],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

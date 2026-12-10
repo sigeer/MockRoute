@@ -26,7 +26,7 @@ onMounted(async () => {
       </nav>
 
       <div class="mr-sidebar-footer">
-        <div>当前场景：{{ store.activeProfile?.name || '无' }}</div>
+        <div>当前编辑场景：{{ store.activeProfile?.name || '无' }}</div>
         <div>拦截模式：{{ store.state.settings.interception.mode === 'cdp' ? 'CDP 全量' : '页面注入' }}</div>
       </div>
     </aside>
@@ -42,14 +42,14 @@ onMounted(async () => {
             @update:model-value="(value: string | number | boolean) => store.setGlobalEnabled(Boolean(value))"
           />
           <span class="mr-muted">
-            {{ store.state.settings.globalEnabled ? '所有匹配规则生效中' : '已暂停，全部请求放行' }}
+            {{ store.state.settings.globalEnabled ? '按页面域名自动匹配场景' : '已暂停，全部请求放行' }}
           </span>
         </div>
 
         <el-select
           :model-value="store.state.settings.activeProfileId ?? ''"
           style="width: 200px"
-          placeholder="选择场景"
+          placeholder="选择编辑场景"
           @update:model-value="(value: string) => store.setActiveProfile(value)"
         >
           <el-option

@@ -29,6 +29,8 @@ const DISABLED_SNAPSHOT: RuleSnapshot = {
 let snapshot: RuleSnapshot = DISABLED_SNAPSHOT
 let snapshotReceived = false
 let channel: MessagePort | null = null
+let interceptionInstalled = false
+const uninstallHooks: Array<() => void> = []
 const counters = new Map<string, number>()
 let readyWaiters: Array<() => void> = []
 let rpcSeq = 0
@@ -166,6 +168,7 @@ function handlePageMessage(message: PortToPage): void {
   if (message.type === 'snapshot') {
     snapshot = message.snapshot
     snapshotReceived = true
+    syncInterception()
     notifySnapshotReady()
     return
   }
@@ -533,13 +536,20 @@ async function describeFetch(input: RequestInfo | URL, init?: RequestInit): Prom
   return { url, method, headers: headersToRecord(headers), bodyText, signal }
 }
 
-async function decide(info: RequestMeta): Promise<{ rule: MockRule | null; mapping: { to: string; rest: string } | null }> {
-  await waitForSnapshot(800)
-  if (!snapshot.enabled || snapshot.cdpActive) return { rule: null, mapping: null }
+function decideNow(info: RequestMeta): {
+  rule: MockRule | null
+  mapping: { to: string; rest: string } | null
+} {
   const mapping = matchHostMapping(info.url, snapshot.hostMappings)
   const rule = matchRequest(info.url, info.method, snapshot.rules, mapping)
   if (rule) return { rule, mapping: null }
   return { rule: null, mapping: mapping ? { to: mapping.to, rest: mapping.rest } : null }
+}
+
+async function decide(info: RequestMeta): Promise<{ rule: MockRule | null; mapping: { to: string; rest: string } | null }> {
+  await waitForSnapshot(800)
+  if (!snapshot.enabled || snapshot.cdpActive) return { rule: null, mapping: null }
+  return decideNow(info)
 }
 
 async function executeFetch(
@@ -605,7 +615,7 @@ async function executeFetch(
 
 function installFetch(): void {
   const originalFetch = window.fetch
-  window.fetch = function patchedFetch(
+  const patchedFetch = function patchedFetch(
     this: unknown,
     input: RequestInfo | URL,
     init?: RequestInit
@@ -622,8 +632,26 @@ function installFetch(): void {
 
       if (!info) return originalFetch.apply(self, args as never)
 
-      const decision = await decide(info)
-      if (!decision.rule && !decision.mapping) return originalFetch.apply(self, args as never)
+      let decision: { rule: MockRule | null; mapping: { to: string; rest: string } | null }
+      try {
+        if (snapshotReceived) {
+          // 规则已就绪时同步判断：暂停或未命中直接走原生 fetch，不引入等待和时序变化。
+          if (!snapshot.enabled || snapshot.cdpActive) {
+            return originalFetch.apply(self, args as never)
+          }
+          decision = decideNow(info)
+          if (!decision.rule && !decision.mapping) {
+            return originalFetch.apply(self, args as never)
+          }
+        } else {
+          decision = await decide(info)
+          if (!decision.rule && !decision.mapping) {
+            return originalFetch.apply(self, args as never)
+          }
+        }
+      } catch {
+        return originalFetch.apply(self, args as never)
+      }
 
       const started = performance.now()
       try {
@@ -640,6 +668,11 @@ function installFetch(): void {
       }
     })()
   }
+
+  window.fetch = patchedFetch
+  uninstallHooks.push(() => {
+    if (window.fetch === patchedFetch) window.fetch = originalFetch
+  })
 }
 
 interface XhrState {
@@ -750,6 +783,8 @@ async function runXhrMock(
 ): Promise<void> {
   if (state.aborted) return
   const started = performance.now()
+  // 只有确定要走 Mock 时才接管原生属性；原生放行的 XHR 不受影响。
+  shadowXhr(xhr, state)
   state.mode = 'mock'
   state.readyState = 1
   xhr.dispatchEvent(new Event('readystatechange'))
@@ -878,9 +913,15 @@ function installXhr(): void {
     user?: string | null,
     password?: string | null
   ) {
+    let href = String(url)
+    try {
+      href = new URL(href, location.href).href
+    } catch {
+      // 交给原生 open 抛错或处理
+    }
     const state: XhrState = {
       method: method.toUpperCase(),
-      url: new URL(String(url), location.href).href,
+      url: href,
       async: isAsync !== false,
       headers: {},
       mode: 'pending',
@@ -894,14 +935,10 @@ function installXhr(): void {
       responseURL: ''
     }
     xhrStates.set(this, state)
-    shadowXhr(this, state)
-    return (originalOpen as unknown as (...args: unknown[]) => void).call(
+    // 不在这里 shadow 原生属性：未命中规则的 XHR 必须完全保持原生行为。
+    return (originalOpen as unknown as (...args: unknown[]) => void).apply(
       this,
-      method,
-      url,
-      isAsync,
-      user ?? null,
-      password ?? null
+      arguments as unknown as unknown[]
     )
   }
 
@@ -924,6 +961,21 @@ function installXhr(): void {
       if (state.aborted || xhrStates.get(xhr) !== state) return
       state.mode = 'native'
       originalSend.call(xhr, body)
+    }
+
+    // 规则就绪后同步判断，原生放行的 XHR 保持与未安装插件时一致的调用时序。
+    if (snapshotReceived) {
+      if (!snapshot.enabled || snapshot.cdpActive) return sendOriginal()
+      const mapping = matchHostMapping(state.url, snapshot.hostMappings)
+      const rule = matchRequest(state.url, state.method, snapshot.rules, mapping)
+      if (!rule && !mapping) return sendOriginal()
+      void runXhrMock(
+        xhr,
+        state,
+        rule,
+        mapping ? { to: mapping.to, rest: mapping.rest } : null
+      )
+      return
     }
 
     void (async () => {
@@ -952,8 +1004,7 @@ function installXhr(): void {
     if (state.readyState === 4) return
     if (state.mode === 'pending') {
       state.aborted = true
-      state.readyState = 0
-      return
+      return originalAbort.call(this)
     }
 
     state.aborted = true
@@ -975,15 +1026,56 @@ function installXhr(): void {
     if (state && state.mode === 'mock') return headerValue(state.responseHeaders, name) || null
     return originalGetHeader.call(this, name)
   }
+
+  uninstallHooks.push(() => {
+    const target = proto as unknown as Record<string, unknown>
+    const patched: Record<string, unknown> = {
+      open: proto.open,
+      send: proto.send,
+      abort: proto.abort,
+      setRequestHeader: proto.setRequestHeader,
+      getAllResponseHeaders: proto.getAllResponseHeaders,
+      getResponseHeader: proto.getResponseHeader
+    }
+    const originals: Record<string, unknown> = {
+      open: originalOpen,
+      send: originalSend,
+      abort: originalAbort,
+      setRequestHeader: originalSetHeader,
+      getAllResponseHeaders: originalGetAll,
+      getResponseHeader: originalGetHeader
+    }
+    for (const key of Object.keys(patched)) {
+      // 只在方法仍是我们安装的版本时恢复，避免覆盖页面后来自己的补丁。
+      if (target[key] === patched[key]) target[key] = originals[key]
+    }
+  })
+}
+
+function installInterception(): void {
+  if (interceptionInstalled) return
+  interceptionInstalled = true
+  ;(window as unknown as Record<string, unknown>)[INSTALL_FLAG] = true
+  installFetch()
+  installXhr()
+}
+
+function uninstallInterception(): void {
+  if (!interceptionInstalled) return
+  interceptionInstalled = false
+  ;(window as unknown as Record<string, unknown>)[INSTALL_FLAG] = false
+  for (const hook of uninstallHooks.splice(0)) hook()
+}
+
+function syncInterception(): void {
+  if (snapshot.enabled && !snapshot.cdpActive) installInterception()
+  else uninstallInterception()
 }
 
 function install(): void {
-  if ((window as unknown as Record<string, unknown>)[INSTALL_FLAG]) return
-  ;(window as unknown as Record<string, unknown>)[INSTALL_FLAG] = true
-
   connectInterceptor()
-  installFetch()
-  installXhr()
+  // 规则快照到达前先安装以捕获首屏请求；若随后发现已暂停或 CDP 已接管，会立即恢复原生实现。
+  installInterception()
 }
 
 install()

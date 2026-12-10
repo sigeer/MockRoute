@@ -200,6 +200,7 @@ async function resetAll(): Promise<void> {
           <b>CDP 全量拦截</b>：使用 <code>chrome.debugger</code> 拦截浏览器全部 HTTP(S) 请求，
           可覆盖图片、iframe、页面导航、Worker 等；需要授予 debugger 权限，浏览器会显示
           “此浏览器正在被调试”提示条，且同一标签页打开 DevTools 时无法附加。
+          只会附加到页面域名匹配某个场景的标签页。
         </p>
         <p style="margin: 0">
           当前已附加标签页：{{ attachedTabs === null ? '未知' : attachedTabs }}。

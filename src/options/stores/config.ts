@@ -8,6 +8,7 @@ import {
   normalizeState
 } from '@/shared/defaults'
 import { ensureState, saveState } from '@/shared/storage'
+import { normalizeDomainPatterns } from '@/shared/domains'
 import type { HostMapping, MockRule, PersistedState, Profile, Settings } from '@/shared/types'
 
 function clone<T>(value: T): T {
@@ -139,6 +140,14 @@ export const useConfigStore = defineStore('config', () => {
     const profile = state.value.profiles.find((p) => p.id === profileId)
     if (!profile) return
     profile.variables = { ...variables }
+    touch(profile)
+    await persist()
+  }
+
+  async function setProfileDomains(profileId: string, domains: string[]): Promise<void> {
+    const profile = state.value.profiles.find((p) => p.id === profileId)
+    if (!profile) return
+    profile.domains = normalizeDomainPatterns(domains)
     touch(profile)
     await persist()
   }
@@ -282,6 +291,7 @@ export const useConfigStore = defineStore('config', () => {
     deleteProfile,
     updateProfileMeta,
     setVariables,
+    setProfileDomains,
     addRule,
     updateRule,
     deleteRule,

@@ -9,7 +9,8 @@ MockRoute 是一个 Chrome / Edge Manifest V3 扩展：
 - 页面注入模式：在 MAIN world 中改写 `fetch` / `XMLHttpRequest`，匹配规则后直接构造响应。
 - CDP 模式（可选）：通过 `chrome.debugger` + Fetch 域拦截全部网络请求。
 - 规则支持精确、前缀、通配符、正则；动作支持 Mock、转发、重定向、阻断。
-- 场景（Profile）包含规则、域名映射与变量；匹配时先解析域名映射，再用“目标域 + 相对路径”或完整 URL 匹配。
+- 场景（Profile）包含规则、域名映射、变量与生效域名；插件按页面主机名自动选择场景，只有匹配到场景的页面才启用，空域名场景不会在任何页面生效。域名匹配忽略端口。
+- 匹配时先解析域名映射，再用“目标域 + 相对路径”或完整 URL 匹配。
 - 运行时数据存于 `chrome.storage.local`，文件响应存于 IndexedDB。
 - F12 DevTools 面板展示被插件处理的请求记录。
 
@@ -66,7 +67,7 @@ scripts/        构建、打包等脚本
 
 ## 测试说明
 
-单元测试覆盖匹配引擎、模板求值、日志预览等纯函数。
+单元测试覆盖匹配引擎、生效域名选择、模板求值、日志预览等纯函数。
 
 E2E 覆盖：
 
@@ -74,6 +75,7 @@ E2E 覆盖：
 - 固定延迟、网络错误、阻断、未命中放行
 - 域名映射转发到本地服务
 - 全局暂停后完全放行
+- 场景按页面域名自动匹配、无匹配或空域名不注入、修改域名后重新注册
 - CDP 附加、图片请求 Mock、暂停后分离
 - DevTools 请求记录写入
 
@@ -82,13 +84,17 @@ E2E 覆盖：
 - **不要修改持久化标识**：`chrome.storage.local` 的 `mockupState` 键、IndexedDB 数据库名 `mockup-request`、导出信封的 `app: 'mockup-request'` 都属于兼容性契约，改动会导致已有数据和导出文件失效。
 - `debugger` 必须保持可选权限；Service Worker 中访问 `chrome.debugger` 前要判断 API 是否存在，避免未授权时监听注册失败。
 - 页面注入模式下规则快照会下发到页面主世界；涉及敏感信息的规则应使用 CDP 模式。
+- 内容脚本不写在 manifest 的 `content_scripts` 中，而是由 `src/background/contentScripts.ts` 按所有场景生效域名的并集动态注册。修改场景域名后必须保证注册范围同步更新；未匹配任何场景的页面不应注入任何脚本，域名并集为空时应注销全部内容脚本。空域名场景永不匹配任何页面。
+- 页面生效场景由 `src/shared/domains.ts` 的 `profileIndexForHost` 决定（bridge 与 CDP 共用）；不要重新引入“按全局 activeProfileId 生效”的逻辑。`activeProfileId` 只表示当前编辑的场景。
 - 拦截日志经 `interceptor → bridge → background` 汇总，正文预览上限为 16KB；新增处理分支时应调用统一的日志辅助函数。
-- 新增或修改匹配语义时，同时更新 `tests/unit/matcher.spec.ts` 和相关 E2E。
+- 新增或修改匹配语义时，同时更新 `tests/unit/matcher.spec.ts`、`tests/unit/domains.spec.ts` 和相关 E2E。
 
 ## 已知限制
 
 - 不支持 SOCKS / 系统代理 / PAC。
 - 不支持 WebSocket、EventSource Mock（原样放行）。
 - 页面注入模式不覆盖静态资源、导航、Worker、Service Worker 请求；需要时使用 CDP 模式。
+- 场景域名变化后，已经注入过脚本的页面会立即按新匹配关系卸载/恢复拦截；此前因域名不匹配而从未注入的页面需要刷新后才会开始拦截。
+- 页面注入模式下，blob: / about:blank 等没有主机名的子框架不会匹配任何场景，因此不启用。
 - CDP 模式当前覆盖标签页主目标与同进程 iframe；跨进程 OOPIF / Worker 的自动附加属于后续计划。
 - 不提供完整的请求历史持久化、重放与 HAR 导出（后续计划）。

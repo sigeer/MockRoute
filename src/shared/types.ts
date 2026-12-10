@@ -105,6 +105,13 @@ export interface Profile {
   id: string
   name: string
   description?: string
+  /**
+   * 生效域名：只有页面主机名匹配时才使用该场景。
+   * 支持 `example.com`、`*.example.com`、`*`；空数组表示不在任何页面生效。
+   * 端口不参与匹配（`localhost` 匹配所有端口）。
+   * 多个场景匹配时优先更具体的域名，同等具体程度按场景列表顺序。
+   */
+  domains: string[]
   rules: MockRule[]
   hostMappings: HostMapping[]
   variables: Record<string, string>

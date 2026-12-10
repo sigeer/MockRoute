@@ -92,14 +92,13 @@ body {
   margin-bottom: 6px;
 }
 
-.mp-select {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(127, 140, 160, 0.35);
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
+.mp-profile-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mp-row {

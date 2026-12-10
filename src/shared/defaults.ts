@@ -6,6 +6,7 @@ import type {
   Profile,
   Settings
 } from './types'
+import { normalizeDomainPatterns } from './domains'
 
 export const STORAGE_KEY = 'mockupState'
 export const SCHEMA_VERSION = 1
@@ -54,6 +55,7 @@ export function createProfile(name = '默认场景'): Profile {
   return {
     id: newId(PROFILE_ID_PREFIX),
     name,
+    domains: [],
     rules: [],
     hostMappings: [],
     variables: {},
@@ -117,6 +119,9 @@ export function normalizeState(input: unknown): PersistedState {
   }
 
   for (const profile of profiles) {
+    profile.domains = normalizeDomainPatterns(
+      Array.isArray(profile.domains) ? profile.domains : []
+    )
     profile.rules = Array.isArray(profile.rules)
       ? profile.rules.filter((r) => !!r && typeof r === 'object' && typeof r.id === 'string')
       : []

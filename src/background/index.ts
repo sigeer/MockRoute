@@ -2,6 +2,7 @@ import { ensureState, loadState } from '../shared/storage'
 import type { PersistedState } from '../shared/types'
 import { registerCdpListeners, syncCdpMode } from './cdp'
 import { registerMessageRouter } from './router'
+import { syncContentScripts } from './contentScripts'
 
 registerCdpListeners()
 registerMessageRouter()
@@ -19,6 +20,7 @@ async function refresh(): Promise<void> {
   try {
     const state = await ensureState()
     updateBadge(state)
+    await syncContentScripts(state)
     if (state.settings.globalEnabled && state.settings.interception.mode === 'cdp') {
       await syncCdpMode()
     }
@@ -41,6 +43,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.mockupState) return
   const next = changes.mockupState.newValue as PersistedState | undefined
   if (next) updateBadge(next)
+  void ensureState().then((state) => syncContentScripts(state)).catch(() => undefined)
 })
 
 chrome.tabs.onActivated.addListener(() => {

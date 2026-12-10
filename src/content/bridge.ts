@@ -1,4 +1,5 @@
 import { STORAGE_KEY, normalizeState } from '../shared/defaults'
+import { profileIndexForHost } from '../shared/domains'
 import type { BgRequest, BgResponse, PortFromPage, PortToPage, RuleSnapshot } from '../shared/messages'
 import type { PersistedState } from '../shared/types'
 
@@ -29,7 +30,10 @@ async function buildSnapshot(): Promise<RuleSnapshot> {
   }
   if (!state || !state.settings.globalEnabled) return disabled
 
-  const profile = state.profiles.find((p) => p.id === state.settings.activeProfileId)
+  // 场景按页面域名自动匹配；没有场景匹配的页面不启用拦截。
+  const profileIndex = profileIndexForHost(state.profiles, location.hostname)
+  if (profileIndex < 0) return disabled
+  const profile = state.profiles[profileIndex]
   if (!profile) return disabled
 
   return {

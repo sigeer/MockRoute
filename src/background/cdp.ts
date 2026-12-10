@@ -2,11 +2,13 @@ import { base64ToBytes, base64ToText, bytesToBase64 } from '../shared/base64'
 import { getFileBase64 } from '../shared/files'
 import { createLogEntry, previewBytes } from '../shared/log'
 import { matchHostMapping, matchRequest } from '../shared/matcher'
+import { profileIndexForHost } from '../shared/domains'
 import type {
   HeaderEntry,
   HostMapping,
   MockResponse,
   MockRule,
+  PersistedState,
   Profile,
   RequestLogAction,
   RuleAction
@@ -49,9 +51,20 @@ function lowerHeaders(headers: Record<string, string> | undefined): Record<strin
   return out
 }
 
-function isEligibleUrl(url: string | undefined, exclude: string[]): boolean {
+function hostnameOf(url: string | undefined): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
+function isEligibleUrl(url: string | undefined, state: PersistedState): boolean {
   if (!url || !/^https?:\/\//i.test(url)) return false
-  return !exclude.some((pattern) => wildcardMatch(pattern, url))
+  const exclude = state.settings.interception.cdpExcludePatterns
+  if (exclude.some((pattern) => wildcardMatch(pattern, url))) return false
+  return profileIndexForHost(state.profiles, hostnameOf(url)) >= 0
 }
 
 function wildcardMatch(pattern: string, value: string): boolean {
@@ -112,7 +125,7 @@ export async function attachTab(tabId: number): Promise<void> {
   } catch {
     return
   }
-  if (!isEligibleUrl(tab.url, state.settings.interception.cdpExcludePatterns)) return
+  if (!isEligibleUrl(tab.url, state)) return
 
   try {
     try {
@@ -169,7 +182,7 @@ export async function syncCdpMode(): Promise<void> {
   const tabs = await chrome.tabs.query({})
   for (const tab of tabs) {
     if (tab.id == null) continue
-    const eligible = isEligibleUrl(tab.url, state.settings.interception.cdpExcludePatterns)
+    const eligible = isEligibleUrl(tab.url, state)
     if (eligible) {
       await attachTab(tab.id)
     } else if (attachedTabs.has(tab.id)) {
@@ -312,7 +325,15 @@ async function handlePaused(tabId: number, params: PausedRequest): Promise<void>
     if (!state.settings.globalEnabled || state.settings.interception.mode !== 'cdp') {
       return continueRequest()
     }
-    const profile = state.profiles.find((p) => p.id === state.settings.activeProfileId)
+    // 按标签页页面的域名选择场景；没有场景匹配则不拦截。
+    let tab: chrome.tabs.Tab | null = null
+    try {
+      tab = await chrome.tabs.get(tabId)
+    } catch {
+      return continueRequest()
+    }
+    const profileIndex = profileIndexForHost(state.profiles, hostnameOf(tab?.url))
+    const profile = profileIndex >= 0 ? state.profiles[profileIndex] : undefined
     if (!profile) return continueRequest()
 
     // CORS 预检：若“预期方法 + URL”能命中规则，直接放行预检
@@ -718,7 +739,7 @@ export function registerCdpListeners(): void {
     if (changeInfo.url || changeInfo.status === 'complete') {
       void ensureState().then(async (state) => {
         if (state.settings.interception.mode !== 'cdp') return
-        if (isEligibleUrl(tab.url, state.settings.interception.cdpExcludePatterns)) {
+        if (isEligibleUrl(tab.url, state)) {
           await attachTab(tabId)
         } else if (attachedTabs.has(tabId)) {
           await detachTab(tabId)

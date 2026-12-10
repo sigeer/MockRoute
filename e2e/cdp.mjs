@@ -84,6 +84,7 @@ try {
       {
         id: 'profile-cdp',
         name: 'CDP',
+        domains: [new URL(origin).hostname],
         rules: [
           {
             id: 'rule-image',
